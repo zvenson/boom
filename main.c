@@ -609,6 +609,26 @@ static int chip_touch(int x, int y)
     if (in_seq() && seq_view == SV_TRACKS && !files_on && y >= 72 && y < 72 + 4 * 32 && x >= CX0 && x < CX0 + CW - 14) {   /* TRACKS: a row = its track */
         trk_select(bank0() + (uint32_t)(y - 72) / 32u); return 1;
     }
+    if (files_on && !F_SAVE && y >= 94 && y < 94 + 8 * 22) {   /* LOAD: a row = that file; the chosen one tapped again = ENTER */
+        uint32_t top = f_cur >= 8u ? f_cur - 7u : 0u, i = top + (uint32_t)(y - 94) / 22u;
+        if (i >= f_n) return 0;
+        if (i == f_cur) { button(VB_ENTER, 1); button(VB_ENTER, 0); } else { f_cur = i; f_arm = 0; }
+        return 1;
+    }
+    if (in_seq() && seq_view == SV_SLOTS && !files_on && y >= 72 && y < 72 + 2 * 56 && x >= CX0 && x < CX0 + 4 * COLW) {   /* PATTERNS: a slot; tapped again = ENTER */
+        uint32_t n = slot_sel / 8u * 8u + (uint32_t)(y - 72) / 56u * 4u + (uint32_t)(x - CX0) / COLW;
+        if (n >= NPAT) return 0;
+        if (n == slot_sel) { button(VB_ENTER, 1); button(VB_ENTER, 0); } else slot_sel = n;
+        return 1;
+    }
+    if (page == PG_GLOBAL && !files_on && !in_seq()) {   /* GLOBAL: its values stand one under another (global_view) – a tap on a
+                                                            value is one step up, on its name one down; SYNC, MIDI OUT and OUTPUT as the keys */
+        if (x < 300 && y >= 126 && y < 126 + 4 * 36) { encoder(VE_1 + (y - 126) / 36, x >= CX0 + 160 ? 1.0f : -1.0f); return 1; }
+        if (x >= 300 && y >= 40 && y < 70) { button(VB_ENTER, 1); button(VB_ENTER, 0); return 1; }   /* SYNC: AUTO / INTERNAL */
+        if (x >= 300 && y >= 70 && y < 96) { encoder(VE_DATA, set.midi_out ? -1.0f : 1.0f); return 1; }   /* MIDI OUT */
+        if (x >= 330 && y >= 128 && y < 160) { go(PG_OUTPUT); return 1; }
+        return 0;
+    }
     if (y < 39 || y > 69 || x < CX0) return 0;
     if (files_on) {                             /* LOAD / SAVE: the kinds (files_view) */
         uint32_t i = (uint32_t)(x - CX0) / (uint32_t)((CW + 6) / NFK);
@@ -626,7 +646,6 @@ static int chip_touch(int x, int y)
         if (i < NMROW) { mix_row = i; return 1; }
         return 0;
     }
-    if (page == PG_GLOBAL) return 0;
     const group_t *g = page_group(page);
     if (g->key == CK_SOUND || snd_view() || smp_page()) {   /* sound_chips: PERFORM, TYPE, the kind's pages; audio: AUDIO TAKE FILTER TYPE */
         uint32_t au = AU.type >> sel & 1u, n = au ? 4u : snd_count() + 1u, i = (uint32_t)(x - CX0) / (uint32_t)((CW + 6) / (int)n);
@@ -665,11 +684,12 @@ void vibe_on_event(const vibe_event *e)
         if (e->id == VIBE_TOUCH_DOWN && chip_touch((int)((uint32_t)e->value & 511u), (int)((uint32_t)e->value >> 9))) break;
         if (e->id == VIBE_TOUCH_DOWN && in_seq() && seq_view == SV_STEPS && !au_is(sel) && pat.trk[sel].len) {
             int x = (int)((uint32_t)e->value & 511u), y = (int)((uint32_t)e->value >> 9), s = -1;
-            if (drum_grid()) {                  /* the drum grid: the row is the drum (o3_seqview.h: X0 54, 26 wide, rows of 14 from 70) */
-                int d = (y - 70) / 14;
-                if (y >= 70 && d < (int)NDRUM && x >= CX0 + 44) { s = (x - CX0 - 44) / 26; drum_row[sel] = (uint8_t)d; }
-            } else if (y >= 70 && x >= CX0 + 44) {   /* (0.14) the piano roll: the row is the pitch (the rows as the view has them, from 70) */
-                uint8_t rows[ROLL_ROWS]; int rh; uint32_t nr = roll_rows(sel, rows, &rh), r = (uint32_t)((y - 70) / rh);
+            /* (27.11.: the grid as o3_seqview.h draws it since 0.32 – X0 54, steps of 26, from Y0 83; drums in rows of 12) */
+            if (drum_grid()) {                  /* the drum grid: the row is the drum */
+                int d = (y - 83) / 12;
+                if (y >= 83 && d < (int)NDRUM && x >= CX0 + 44) { s = (x - CX0 - 44) / 26; drum_row[sel] = (uint8_t)d; }
+            } else if (y >= 83 && x >= CX0 + 44) {   /* (0.14) the piano roll: the row is the pitch (the rows as the view has them) */
+                uint8_t rows[ROLL_ROWS]; int rh; uint32_t nr = roll_rows(sel, rows, &rh), r = (uint32_t)((y - 83) / rh);
                 if (r < nr) { roll_pick(sel, rows[r]); s = (x - CX0 - 44) / 26; }
             }
             if (s >= 0 && s < (int)seq_pw(sel) && seq_pg[sel] * seq_pw(sel) + (uint32_t)s < pat.trk[sel].len) { step_pad_down((uint32_t)s, 100); step_pad_up((uint32_t)s); }
