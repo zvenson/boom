@@ -28,7 +28,7 @@ static void overview(void)
       for (int i = 0; i < 6; i++) { char n[3] = {'F', (char)('1' + i), 0}; ov_cell(6 + i * 78, 76, 74, 40, n, shift && FSH[i][0] ? FSH[i] : FN[i], "", 0x00E5FF); } }
     ov_cell(6, 122, 74, 40, "SHIFT", shift ? "HELD" : "2ND LAYER", "", shift ? 0x00E5FF : 0);
     ov_cell(84, 122, 74, 40, "SHIFT F3/F4", "OCTAVE", "", 0);
-    ov_cell(162, 122, 70, 40, "ENTER", shift && page == PG_GLOBAL ? "RESET ALL" : f5_down ? "DICE" : page == PG_GLOBAL ? "SYNC" : "SELECT", "", shift && page == PG_GLOBAL ? RED : 0);
+    ov_cell(162, 122, 70, 40, "ENTER", shift && page == PG_GLOBAL ? "RESET ALL" : f5_down ? "DICE" : page == PG_GLOBAL ? "SYNC" : page == PG_SCALE ? "PADS" : "SELECT", "", shift && page == PG_GLOBAL ? RED : 0);
     for (int i = 0; i < 6; i++) {
         int x = 236 + i * 40, on = (sq ? CK_SEQ : key_lit()) == i;
         if (shift || k_lock) {                  /* (3.10) SHIFT + K (RETURN: locked): the scale's notes / chords */

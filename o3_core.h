@@ -38,6 +38,7 @@ static struct {                                 /* = OberVave 2.0's settings, fi
                                                  * MID's FREQ 0..127 = 200 Hz .. 5 kHz, LOW CUT 0 OFF · 1 40 · 2 80 · 3 150 Hz; ok: EQ_OK */                 /* (0.24, Sven) MIDI IN per track: 0 = SELECTED (plays while chosen), 1..16 = always that channel; ok: MCH_OK */
    /* (0.21) a SAMPLER's cuts moved by hand: each as 1/65536 of its take; smc_n 0 = the automatic ones; ok: SMC_OK */                  /* BOOM: MASTER FX (mixer row 2) – FILTER 0..128 (64 off), CRUSH, ECHO 0..127, REPEAT (never saved on); ok: MFX_OK */
     uint8_t tbank[NTRK], tb_ok;                 /* (0.41) each track's program bank (tprog: its slot there); ok: TB_OK – before, tprog was one number of 217 */
+    uint8_t sc_tun;                             /* (0.42, OberVave 3.10) TUNING (an older file: 0, EQUAL) */
 } set;
 #define TB_OK 0x3Bu
 #define MFX_OK 0x4Fu

@@ -581,7 +581,7 @@ static void ped_live(uint32_t t, uint32_t on, uint32_t keys)
 }
 
 /* a note from the keys, the pads or MIDI on the selected track: it sounds, REC takes it, the sequencer's views use it */
-static void note_in(uint32_t on, uint32_t note, uint32_t vel)
+static void note_in1(uint32_t on, uint32_t note, uint32_t vel)   /* (0.42: one note of it; note_in, o3_scale.h: CHORD) */
 {
     if (au_is(sel)) return;                     /* (3.7: an audio track plays no notes) */
     play_note(on, note, vel);

@@ -1,6 +1,6 @@
 <!-- BOOM cheat sheet: an HTML fragment the emulator shows right of the device (tools/build.sh copies it to
      runtime/web/firmware/boom.cheat.html). The controls are OberVave 3.9's, key for key. -->
-<h2>BOOM FM <small>0.41 · mini DAW on the VIBE · 8 tracks A–H</small></h2>
+<h2>BOOM FM <small>0.42 · mini DAW on the VIBE · 8 tracks A–H</small></h2>
 <p class="dim">8 synth drums · playable 808 bass · 4-op FM keys · OberVave's sequencer, mixer, FX and audio tracks · HOME = what every control does right now</p>
 
 <h3>Tracks = kinds of sound <small class="dim">(TYPE, SOUND's last page – per track and pattern)</small></h3>
@@ -46,7 +46,9 @@
   <tr><td><span class="k">F5</span></td><td><b>STORE</b> the sound in a program slot (DATA picks one of its kind's 128, F5 again) · while "SAVE HERE?" shows: <b>ENTER</b> = that slot's <b>factory sound back</b> · <span class="dim">SHIFT: HOLD a colour key</span></td></tr>
   <tr><td><span class="k">SOUNDS</span></td><td><b>128 slots per kind</b> (encoder B): its factory sounds first, then <b>INIT</b> slots ("WT INIT 25") – every slot can be stored over; scrolling stops at 1 and 128 · MIDI <b>program change 0–127 = slot 1–128 of the track's kind</b> · DRUMS 32 · BASS 24 · OBERVAVE 72 · DX 48 (1–16 the former MEL sounds, 17–36 DX7 voices, 37–48 new) · WAVETABLE 24 · STRINGS 20 · PIANO 1 · E-PIANO 25 (9–16, 24–25 CLAV) · SAMPLER 8 · MIDI 16 (CH 1–16)</td></tr>
   <tr><td><span class="k">F6</span></td><td><b>GLOBAL</b> → OUTPUT → <b>SCALE</b> · GLOBAL: tempo (each pattern its own), click, MIDI, <b>METER</b> of the chosen track (4/4 3/4 2/4 5/4 7/4 6/8 5/8 7/8 9/8 12/8: its STEPS pages and LENGTH in its bars; track A's is the song's: click, count-in, the downbeat), SHIFT + 4: tune · ENTER: sync · DATA: <b>MIDI OUT</b> · <span class="dim">SHIFT: UNDO</span></td></tr>
-  <tr><td><span class="k">SHIFT + K1–K6<br>(↩: locked)</span></td><td><b>Play without a keyboard:</b> the scale's first six notes from the key (PLAY CHORDS: the six chords of the key, I ii iii IV V vi in major) · F6 → SCALE: KEY, SCALE (major, minor, dorian, phrygian, mixolydian, harmonic minor, penta major / minor, blues), PLAY, PADS (pads 9–16 in the scale, or the white keys) · OCT − / + shifts them</td></tr>
+  <tr><td><span class="k">SHIFT + K1–K6<br>(↩: locked)</span></td><td><b>Play without a keyboard:</b> the scale's first six notes from the key (CHORD SCALE: the six chords of the key, I ii iii IV V vi in major) · F6 → SCALE: KEY, SCALE (major, minor, dorian, phrygian, mixolydian, harmonic minor, penta major / minor, blues), <b>CHORD</b>, <b>TUNING</b> · ENTER: PADS (pads 9–16 in the scale, or the white keys) · OCT − / + shifts them</td></tr>
+  <tr><td><span class="k">F6 → SCALE<br>CHORD</span></td><td><b>Every note a chord</b> – MIDI keyboard, K1–K6, pads: OFF · SCALE (the triad of the key's scale on it; off the scale: the scale's note below) · SCALE 7 (its seventh chord) · MAJOR · MINOR · SUS4 · POWER. The arp, REC and a held step take the whole chord · <b>not on a kit or the sampler's slices</b> (one pad, one hit)</td></tr>
+  <tr><td><span class="k">F6 → SCALE<br>TUNING</span></td><td><b>Microtonal:</b> EQUAL · JUST · PYTHAG · MEANTONE · WERCKM III · RAST (maqam: 3rd and 7th a quarter tone flat) – all from KEY · 19-EDO · 24-EDO (quarter tones) · 31-EDO: each key one step, KEY's note by middle C stays. Every pitched kind is tuned, the sequencer too – a kit's drums and the sampler's slices are not</td></tr>
   <tr><td><span class="k">RESET</span></td><td>GLOBAL, SHIFT+ENTER → RESET ALL? → ENTER: everything saved back to factory</td></tr>
 </table>
 

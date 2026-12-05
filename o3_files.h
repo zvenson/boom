@@ -203,6 +203,7 @@ static void prj_restart(void)                   /* the storage's files are new: 
     memset(tk, 0, sizeof tk); ld.on = 0; ld_q = tk_save_q = 0; ld_k = sv_k = tk_hold = 0; au_c.type = 0; ctl_au_type = 0;
     pat_used = pats_dirty = snd_dirty = 0; set_dirty = ps_dirty = 0; pat_queue = 0; ctl_pat_swap = 0; ctl_snd_swap = 0; ctl_mx_swap = 0; undo_n = redo_n = 0;
     store_boot();
+    tun_apply();
     for (uint32_t t = 0; t < NTRK; t++) trk_load(t, (uint32_t)(set.tbank[t] % NBANK) * NSLOT + set.tprog[t] % NSLOT);
     mix_apply();
     seq_boot();

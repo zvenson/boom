@@ -191,8 +191,8 @@ static inline void rev_tick(int32_t in)
       - line_read(&rv_d1, RVT(1990)) - line_read(&rv_ap2, RVT(187)) - line_read(&rv_d2, RVT(1066));
     b = line_read(&rv_d1, RVT(353)) + line_read(&rv_d1, RVT(3627)) - line_read(&rv_ap2, RVT(1228)) + line_read(&rv_d2, RVT(2673))
       - line_read(&rv_d3, RVT(2111)) - line_read(&rv_ap4, RVT(335)) - line_read(&rv_d4, RVT(121));
-    rv_yl = (a * 19661) >> 15;
-    rv_yr = (b * 19661) >> 15;
+    rv_yl = (int32_t)(((int64_t)a * 19661) >> 15);   /* (0.42, as OberVave FM-1: seven full taps x 0.6 passed 2^31 and wrapped) */
+    rv_yr = (int32_t)(((int64_t)b * 19661) >> 15);
 }
 
 /* (VIBE) the three effects side by side, each fed by its send bus; out gets their returns, MIX = the return's level */

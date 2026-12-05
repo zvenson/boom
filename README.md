@@ -45,6 +45,7 @@ AU) and the browser run the same `.wasm`. Its controls, sequencer, mixer, effect
   drive OVERDRIVE / DIST / FUZZ / CRUSH or a **tube amp** as an insert on any track.
 - Master FX on the sum: FILTER (low-pass / high-pass), CRUSH, DUB (a self-oscillating tape echo on one knob), REPEAT.
 - Play without a keyboard: SHIFT + K1–K6 play the scale (or its chords); the pads play notes and drums.
+- F6 → SCALE: KEY, SCALE, **CHORD** (every note a chord: the scale's triad or seventh, major, minor, sus4, power – not on a kit or the sampler's slices) and **TUNING** (just, Pythagorean, meantone, Werckmeister III, Rast, 19/24/31-EDO – every pitched kind, the sequencer too); ENTER: what pads 9–16 play.
 
 ## In the DAW
 

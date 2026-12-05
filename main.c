@@ -281,6 +281,7 @@ void vibe_on_init(float sr)
     engine_init();
     cc_map_init();
     store_boot();
+    tun_apply();                                /* (0.42, OberVave 3.10) TUNING */
     for (t = 0; t < NTRK; t++) trk_load(t, (uint32_t)(set.tbank[t] % NBANK) * NSLOT + set.tprog[t] % NSLOT);
     mix_apply();
     daw_init(); daw_sync();                     /* (SDK 8) the DAW's parameters, at the sounds just loaded */
@@ -289,7 +290,7 @@ void vibe_on_init(float sr)
     au_boot();                                  /* (3.7) the audio tracks: their settings, their takes from the card */
     scope_state = 1;
     splash_unpack();
-    vibe_log("BOOM 0.41 (native VIBE, 8 tracks, DX7, STRINGS and E-PIANO kinds, drum grid, delay and reverb modes, tube amp insert, own outputs, DAW mode)");
+    vibe_log("BOOM 0.42 (native VIBE, 8 tracks, DX7, STRINGS and E-PIANO kinds, drum grid, delay and reverb modes, tube amp insert, own outputs, DAW mode)");
 }
 
 static void leave_seq_edit(void) { step_held = -1; audition_off(); entry_reset(); }
@@ -416,6 +417,10 @@ static void button(int id, int down)
             set.sync_int = !set.sync_int; set_touch();
             if (set.sync_int) { ctl_daw_quarter = 0; ctl_ext_quarter = 0; }
             say(set.sync_int ? "SYNC INTERNAL" : "SYNC AUTO");
+        }
+        else if (page == PG_SCALE && !menu) {   /* (0.42, OberVave 3.10: PADS moved here, its knob is TUNING now) */
+            set.sc_pads = !set.sc_pads; set_touch();
+            say(set.sc_pads ? "PADS 9-16: WHITE KEYS" : "PADS 9-16: THE SCALE");
         }
         break;
     case VB_OCT_DOWN: if (shift) prog_step(-1); else oct_step(-1); break;   /* (25.11.2026, Sven: the VIBE Box's − / + are OCT, */
@@ -567,7 +572,7 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     else if (kind == 0xC0u && d1 < NSLOT) { trk_load(sel, bank_of(trk_type(sel)) * NSLOT + d1); set_touch(); }
     else if (kind == 0xB0u) {
         if (d1 == 7u) ctl_cc7 = d2;
-        else if (d1 == 120u || d1 == 123u) ctl_panic = 1;
+        else if (d1 == 120u || d1 == 123u) { ctl_panic = 1; chord_clear(); }
         else if (cc_map[d1]) { uint32_t p = cc_map[d1] - 1u; set_param(p, PDEF[p].max == 127 ? (int32_t)d2 : ((int32_t)d2 * PDEF[p].max + 63) / 127); auto_rec(p); }
     }
 }

@@ -118,6 +118,9 @@ static inline float sinf_t(float ph)            /* ph in turns, any value */
 static inline float noise_f(uint32_t *s) { return (float)(int32_t)xorshift(s) * (1.0f / 2147483648.0f); }
 static inline float semi_inc(float semi) { return 440.0f * vd_exp2((semi - 69.0f) * (1.0f / 12.0f)) * inv_fs; }   /* turns per frame */
 static inline float hz_of(float semi) { return 440.0f * vd_exp2((semi - 69.0f) * (1.0f / 12.0f)); }
+static int32_t tun16[128];                      /* (0.42, OberVave 3.10) TUNING: each key's offset from 12-TET, Q16 semitones (o3_scale.h fills it); */
+#define NOTE16(n) (((int32_t)(n) << 16) + tun16[(n) & 127u])   /* every pitched kind takes it – a kit's drums and the sampler's slices do not */
+#define NOTEF(n) ((float)(n) + (float)tun16[(n) & 127u] * (1.0f / 65536.0f))
 #include "bm_wavetable.h"   /* (0.41) */
 #include "bm_grand.h"       /* (0.41) PIANO: the sampled grand – private data, silent without it (bm_grand.h) */
 #define NCVP 24u            /* (0.41) CLAV: partials of its string */
@@ -315,7 +318,7 @@ static void cv_start(voice_t *v, const uint8_t *pv, uint32_t note, uint32_t vel)
     static const float PU[NCVPU][2] = {{0.0f, 1.0f}, {1.0f, 0.0f}, {0.7f, 0.7f}, {1.0f, -1.0f}};   /* bridge, neck */
     const float h = 0.045f, xb = 0.085f, xn = 0.21f, B = 0.00025f;
     float vc = (float)vel / 127.0f, sens = (float)pv[P_CV_VELO] / 127.0f, velc = 1.0f - sens + sens * vc;
-    float k = 1.35f - (float)pv[P_CV_TONE] / 127.0f * 1.2f - velc * 0.35f, hz = hz_of((float)note), sum = 0.0f;
+    float k = 1.35f - (float)pv[P_CV_TONE] / 127.0f * 1.2f - velc * 0.35f, hz = hz_of(NOTEF(note)), sum = 0.0f;
     uint32_t pu = pv[P_CV_PICKUP] % NCVPU, n;
     if (k < 0.0f) k = 0.0f;
     v->cv_n = 0;
@@ -346,7 +349,7 @@ static void voice_start(voice_t *v, uint32_t part, uint32_t note, uint32_t vel, 
     else v->gp_dk[0] = v->gp_dk[1] = 0.0f;   /*   where its sound stood, faded out over ~2 ms on top of the new note – no step, no click */
     v->seq = ++vseq; v->type = (uint8_t)part_type(part);
     if (v->type == T_EP && pv[P_EP_CLAV]) v->type = T_CV;   /* (0.41) E-PIANO's CLAV: its own voice */
-    v->target = (float)note;
+    v->target = NOTEF(note);
     if (retrig) {
         v->pitch = pv[P_GLIDE] ? pt[part].last_pitch : v->target;
         v->ast = E_ATT; v->fst = E_ATT; v->penv = 1.0f; v->t = 0.0f;
@@ -412,7 +415,7 @@ static void voice_start(voice_t *v, uint32_t part, uint32_t note, uint32_t vel, 
         }
         if (v->type == T_SYNTH) {
             ov_voice_t *o = &v->ov;
-            o->target16 = (int32_t)note << 16;
+            o->target16 = NOTE16(note);
             o->pitch16 = pv[P_GLIDE] ? pt[part].ov.last_pitch16 : o->target16;
             o->fe.stage = E_ATT; o->ae.stage = E_ATT;
             o->lfo_blk = 0; o->lfo_fade = pv[P_LFO_DELAY] ? 0 : 32767;
@@ -463,7 +466,7 @@ static void ov_trigger(uint32_t part, uint32_t note, uint32_t vel)   /* OberVave
             int32_t d = n > 1 ? (det * (int32_t)(2u * i) / (int32_t)(n - 1u)) - det : 0;
             int32_t pan = n > 1 ? ((int32_t)(128u * i) / (int32_t)(n - 1u) - 64) * spread >> 7 : 0;
             if (legato) {
-                v->note = (uint8_t)note; v->ov.target16 = (int32_t)note << 16;
+                v->note = (uint8_t)note; v->ov.target16 = NOTE16(note);
                 if (!pv[P_GLIDE]) v->ov.pitch16 = v->ov.target16;
                 v->ov.det8 = d; v->gate = 1;
                 voice_pan(v, pan); { uint32_t pos = (uint32_t)(clampi(pan, -64, 64) + 64); v->ov.gl = PAN_Q12[128u - pos]; v->ov.gr = PAN_Q12[pos]; }
@@ -471,7 +474,7 @@ static void ov_trigger(uint32_t part, uint32_t note, uint32_t vel)   /* OberVave
         }
         for (i = n; i < NCARD; i++) vc[lo + i].gate = 0;
     }
-    pt[part].ov.last_pitch16 = (int32_t)note << 16;
+    pt[part].ov.last_pitch16 = NOTE16(note);
     if (pv[P_LFO_PHASE] == LP_SYNC && !legato) {
         for (i = lo; i < lo + NCARD; i++) if (vc[i].gate && vc[i].note != note) break;
         if (i == lo + NCARD) pt[part].lfo_ph = 0;
@@ -505,7 +508,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
         voice_t *v = &vc[lo];
         if (v->gate && v->part == part && v->type == ty) legato = 1;
         if (legato && !(ty == T_BASS && pv[P_B_SLIDE] == BS_ALWAYS)) {
-            v->note = (uint8_t)note; v->target = (float)note; v->gate = 1;
+            v->note = (uint8_t)note; v->target = NOTEF(note); v->gate = 1;
             if (!pv[P_GLIDE]) v->pitch = v->target;
         } else {
             int retrig = 1;
@@ -521,7 +524,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
         voice_start(&vc[v], part, note, vel, 0, 1);
         if (!pv[P_GLIDE]) vc[v].pitch = vc[v].target;
     }
-    pt[part].last_pitch = (float)note;
+    pt[part].last_pitch = NOTEF(note);
     if (pv[P_LFO_PHASE] == LP_SYNC && !legato) {
         for (i = lo; i < lo + NCARD; i++) if (vc[i].gate && vc[i].note != note) break;
         if (i == lo + NCARD) pt[part].lfo_ph = 0;
@@ -539,21 +542,26 @@ static void voice_release(uint32_t part, uint32_t note, uint32_t from_arp)
         if (vc[lo].gate && vc[lo].part == part && vc[lo].note == note) {
             for (i = 0; i < n; i++) {
                 vc[lo + i].note = held[part][nheld[part] - 1u].note;
-                vc[lo + i].ov.target16 = (int32_t)vc[lo + i].note << 16;
+                vc[lo + i].ov.target16 = NOTE16(vc[lo + i].note);
                 if (!pv[P_GLIDE]) vc[lo + i].ov.pitch16 = vc[lo + i].ov.target16;
             }
             pt[part].ov.last_pitch16 = vc[lo].ov.target16;
+            for (v = lo + n; v < lo + NCARD; v++)   /* (0.42, as OberVave FM-1 1166a63) a POLY voice of this note from before the change: ended */
+                if (vc[v].gate && vc[v].note == note && vc[v].part == part) vc[v].gate = 0;
+            return;
         }
-        return;
+        /* (0.42, as OberVave FM-1 04b4180) no hand-over: on as below – a key struck before the sound became MONO / UNISON
+         * (a POLY chord held through the change) is ended, not left hanging */
     }
     if (ty != T_SYNTH && (ty == T_BASS || pv[P_MODE] == M_MONO) && !from_arp && nheld[part] && pv[P_ARP_MODE] == A_OFF) {
         voice_t *m = &vc[lo];
         if (m->gate && m->part == part && m->note == note) {   /* a key still held takes over */
-            m->note = held[part][nheld[part] - 1u].note; m->target = (float)m->note;
+            m->note = held[part][nheld[part] - 1u].note; m->target = NOTEF(m->note);
             if (!pv[P_GLIDE]) m->pitch = m->target;
             pt[part].last_pitch = m->target;
-        }
-        return;
+            for (v = lo + 1u; v < lo + NCARD; v++) if (vc[v].gate && vc[v].note == note && vc[v].part == part) vc[v].gate = 0;   /* (0.42) */
+            return;
+        }                                       /* (0.42) no hand-over: released as in POLY (it returned early: a hanging note) */
     }
     for (v = lo; v < lo + NCARD; v++) if (vc[v].gate && vc[v].note == note && vc[v].part == part) vc[v].gate = 0;
 }
@@ -969,7 +977,7 @@ static void voice_block(voice_t *v, uint32_t card)
         return;
     }
     if (v->type == T_GP) {                      /* (0.41) PIANO: the recording at its pitch, DECAY, the damper; above F#6 a piano has none */
-        float p = (float)v->note + g->bend + (float)ctl_tune8 * (1.0f / 256.0f) + lfo * g->lfo_pd, cut;
+        float p = NOTEF(v->note) + g->bend + (float)ctl_tune8 * (1.0f / 256.0f) + lfo * g->lfo_pd, cut;
         int damp = v->note < 90u;
         v->inc1[0] = vd_exp2((p - (float)(GP_KEY0 + GP_STEP * v->gp_key) - GP_TUNE) * (1.0f / 12.0f)) * (float)GP_SR * inv_fs;   /* (GP_TUNE: how high the recording stands, semitones) */
         if (pv[P_GP_DECAY] < 127u) {
@@ -989,7 +997,7 @@ static void voice_block(voice_t *v, uint32_t card)
         return;
     }
     if (v->type == T_CV) {                      /* (0.41) CLAV: its pitch, the damper when let go, the envelope filter */
-        float p = (float)v->note + g->bend + (float)ctl_tune8 * (1.0f / 256.0f) + lfo * g->lfo_pd, cut, wah = (float)pv[P_CV_WAH] / 127.0f;
+        float p = NOTEF(v->note) + g->bend + (float)ctl_tune8 * (1.0f / 256.0f) + lfo * g->lfo_pd, cut, wah = (float)pv[P_CV_WAH] / 127.0f;
         if (!v->gate && !v->cv_rel) { v->cv_rel = 1; cv_decays(v, pv, 1); v->cv_clk += (float)pv[P_CV_CLICK] / 127.0f * 0.35f; v->cv_pitch = -1000.0f; }
         if (v->kill && v->cv_rel < 2u) { v->cv_rel = 2; for (uint32_t n = 0; n < v->cv_n; n++) { v->cv_r[n] *= 0.995f; v->cv_r2[n] = v->cv_r[n] * v->cv_r[n]; } v->cv_pitch = -1000.0f; }
         if (p - v->cv_pitch > 0.002f || v->cv_pitch - p > 0.002f) { cv_coef(v, hz_of(p)); v->cv_pitch = p; }
@@ -1201,7 +1209,7 @@ static void ov_block_globals(part_t *g)
 }
 static inline uint32_t pw_mod(uint32_t base, int32_t mod)
 {
-    int64_t p = (int64_t)base + ((int64_t)mod << 8);
+    int64_t p = (int64_t)base + (int64_t)mod * 256;
     if (p < (1 << 26)) p = 1 << 26;
     if (p > (int64_t)0xFFFFFFFFu - (1 << 26)) p = (int64_t)0xFFFFFFFFu - (1 << 26);
     return (uint32_t)p;
