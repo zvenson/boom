@@ -283,6 +283,7 @@ static void rec_note(uint32_t on, uint32_t note, uint32_t vel)
     if (ctl_count || rec_wait) { if (rec == REC_ON && !rec_from_arp) pre_keep(on, note, vel); return; }   /* counting in, waiting for the bar: notes sound – (0.31) and wait for the take (pre_flush) */
     if (on && rec == REC_READY && !ctl_seq_run) {   /* the first note: from the top */
         ctl_seq_restart = 1; ctl_seq_run = 1; rec_begin(); s0 = 0;
+        if (set.midi_out || midi_trk_any()) vibe_transport_out(1);
     } else if (rec != REC_ON) return;
     else if (on) s0 = ctl_seq_restart || rec_at0 ? 0u : rec_where(t, &nudge);
     if (on) {
@@ -833,6 +834,7 @@ static void trk_launch(uint32_t t)              /* start / stop on the next bar 
     if (!ctl_seq_run) {
         if (!((ctl_trk_on ^ trk_pending()) >> t & 1u)) ctl_trk_req ^= 1u << t;
         ctl_seq_restart = 1; ctl_seq_run = 1;
+        if (set.midi_out || midi_trk_any()) vibe_transport_out(1);    /* (a pad starts the transport as PLAY does: START out too) */
         say_trk(" PLAYS", t);
         return;
     }
@@ -863,6 +865,7 @@ static void trk_record(uint32_t t)              /* REC lit + a pad of row 1: tha
     if (!ctl_seq_run) {
         rec_begin(); ctl_count = set.click % NCLICK == CLICK_COUNT;
         ctl_seq_restart = 1; ctl_seq_run = 1;
+        if (set.midi_out || midi_trk_any()) vibe_transport_out(1);
         say_trk(" RECORDING", t);
     } else if (trk_pending() >> t & 1u) { rec_begin(); rec_wait = t + 1u; say_trk(" RECORDS ON THE BAR", t); }
     else { rec_begin(); say_trk(" RECORDING", t); }

@@ -245,7 +245,12 @@ static void mix_apply(void)                     /* the settings into the engine;
     ctl_mix_off = solo ? ~solo & ((1u << NTRK) - 1u) : set.mix_mute & ((1u << NTRK) - 1u);
     ctl_dv_type = set.dv_type; ctl_dv_amt = set.dv_amt; ctl_dv_tone = set.dv_tone; ctl_dv_mix = set.dv_mix;
     ctl_tempo = set.tempo; ctl_tune8 = set.tune * 256 / 100;
-    vibe_tempo_set((float)set.tempo);           /* (SDK 9) the clock out follows our tempo */
+    {   /* (SDK 9) the clock out follows our tempo – the one the sequencer really plays: its quarter is a whole number of
+         * 48 frames (quarter_len), 105 BPM at 48 kHz is 105.08. The clock went out at the round number and every follower
+         * slid off our own tracks, ~45 ms a minute (12.12.2026, Sven: "läuft auseinander") */
+        uint32_t q = (60u * FS / (uint32_t)clampi(set.tempo, 40, 240) + 24u) / 48u * 48u;
+        vibe_tempo_set(60.0f * (float)FS / (float)q);
+    }
     ctl_m_vol = set.m_vol; ctl_m_dj = set.m_dj; ctl_m_drive = set.m_drive; ctl_m_comp = set.m_comp;
     for (t = 0; t < NMFX; t++) ctl_mfx[t] = set.mfx[t];
     ctl_trk_own = set.trk_own; ctl_trk_daw = set.trk_daw;
