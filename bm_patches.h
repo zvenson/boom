@@ -439,7 +439,16 @@ static const uint8_t PK2_HAZE[] = {K(52, 55, 60, 50, 56, 40, 50, 50, 50, 35, 50,
     P_DL_KICK, 100, P_DL_SNARE, 100, P_DL_CLAP, 100, P_DL_CH, 100, P_DL_OH, 100, P_DL_RIM, 100, P_DL_SNAP, 100, P_DL_PERC, 100, P_CUTOFF, 127, P_RESO, 0
 static const uint8_t PK2_ROCK[] = {AK2(60, 127, 62, 127, 60, 127, 64, 127, 127, 64, 127, 64, 127), P_VOLUME, 108, P_DL_KICK, 127, P_DL_SNARE, 127, P_DL_CLAP, 127, P_DL_CH, 127, P_DL_OH, 127, P_DL_RIM, 127, P_DL_SNAP, 127, P_DL_PERC, 127, X};
 static const uint8_t PK2_BREAK[] = {AK2(70, 90, 72, 95, 72, 90, 68, 95, 100, 66, 110, 66, 110), P_CUTOFF, 112, P_VOLUME, 114, P_DL_KICK, 127, P_DL_SNARE, 127, P_DL_CLAP, 127, P_DL_CH, 127, P_DL_OH, 127, P_DL_RIM, 127, P_DL_SNAP, 127, P_DL_PERC, 127, X};
-static const uint8_t PK2_JAZZ[] = {AK2(72, 70, 74, 70, 74, 80, 70, 110, 110, 70, 127, 70, 127), P_CUTOFF, 100, P_VOLUME, 118, P_DL_KICK, 127, P_DL_SNARE, 127, P_DL_CLAP, 127, P_DL_CH, 127, P_DL_OH, 127, P_DL_RIM, 127, P_DL_SNAP, 127, P_DL_PERC, 127, X};
+/* (0.44, Sven: "ein Jazz drum kit") the JAZZ kit's own samples (P_KIT_SRC 3): KICK SNARE CROSS HAT OPEN TOM RIDE CRASH.
+ * JK(kick tune, decay, snare tune, decay, cross tune, decay, tom tune, decay, hat tune, closed, open, ride tune, decay, crash tune, decay) */
+#define JK(kt, kd, st, sd, xt, xd, tt, td, ht, cd, od, rt, rd, ct, cdd) P_TYPE, T_DRUMS, P_KIT_SRC, 3, P_K_TUNE, kt, P_K_DECAY, kd, P_S_TUNE, st, P_S_DECAY, sd, \
+    P_C_TONE, xt, P_C_DECAY, xd, P_R_TUNE, tt, P_R_DECAY, td, P_H_TUNE, ht, P_CH_DECAY, cd, P_OH_DECAY, od, P_SN_TONE, rt, P_SN_DECAY, rd, P_P_TUNE, ct, P_P_DECAY, cdd, \
+    P_DL_KICK, 110, P_DL_SNARE, 112, P_DL_CLAP, 118, P_DL_CH, 120, P_DL_OH, 110, P_DL_RIM, 110, P_DL_SNAP, 127, P_DL_PERC, 112, P_CUTOFF, 127, P_RESO, 0, P_VOLUME, 116
+static const uint8_t PK2_JAZZ[] = {JK(64, 127, 64, 127, 64, 127, 64, 127, 64, 127, 127, 64, 127, 64, 127), X};
+static const uint8_t PK3_CLUB[] = {JK(60, 96, 62, 100, 64, 110, 60, 100, 62, 110, 100, 62, 118, 62, 118), P_CUTOFF, 108, X};   /* darker, shorter: a small room */
+static const uint8_t PK3_BOP[] = {JK(70, 80, 68, 96, 66, 110, 70, 90, 66, 110, 104, 66, 127, 66, 127), X};                     /* tuned up, tight: bebop */
+static const uint8_t PK3_BOSSA[] = {JK(62, 78, 64, 84, 66, 127, 64, 86, 66, 96, 84, 64, 108, 64, 110), P_DL_CLAP, 127, P_DL_SNARE, 100, X};   /* dry, the cross stick in front */
+#undef JK
 static const uint8_t PK2_NYTIGHT[] = {AK2(68, 80, 70, 84, 70, 82, 68, 80, 74, 66, 96, 66, 96), P_KIT_SRC, 2, P_VOLUME, 100, X};
 #undef AK2
 static const factory_t FACT_DRUMS2[] = {
@@ -448,6 +457,7 @@ static const factory_t FACT_DRUMS2[] = {
     {"2STEP KIT", PK2_2STEP}, {"DISCO KIT", PK2_DISCO}, {"HARD TRAP", PK2_HTRAP}, {"HAZE KIT", PK2_HAZE},
     {"ROCK KIT", PK2_ROCK}, {"BREAK KIT", PK2_BREAK}, {"JAZZ KIT", PK2_JAZZ}, {"NY TIGHT", PK2_NYTIGHT},
 };
+static const factory_t FACT_DRUMS3[] = { {"JAZZ CLUB", PK3_CLUB}, {"BOP KIT", PK3_BOP}, {"BOSSA KIT", PK3_BOSSA} };   /* (0.44) 33-35 */
 #define B8(pu, pt, cl, to, dr, ad) P_TYPE, T_BASS, P_B_PUNCH, pu, P_B_PTIME, pt, P_B_CLICK, cl, P_B_TONE, to, P_B_DRIVE, dr, P_AD, ad, P_GLIDE, 30
 static const uint8_t PB2_SUB[] = {B8(20, 30, 0, 0, 0, 110), P_B_SUB, 60, P_VOLUME, 96, X};
 static const uint8_t PB2_ROUND[] = {B8(45, 35, 15, 15, 20, 100), P_VOLUME, 89, X};
@@ -583,10 +593,42 @@ static const factory_t FACT_MIDI2[] = {{"MIDI CH 9", PI2_9}, {"MIDI CH 10", PI2_
 #undef MI2
 /* (0.41) each bank's factory sounds, in order (then its INIT slots up to 128). DX's bank starts with MEL's 16 (made DX
  * voices) and the DX7 voices of bm_dxbank.h – o3_core.h's prog_factory – then FACT_DX2 (MEL-style, made DX voices too) */
+/* (0.46) CRATE: SOURCE (CR_SRC_NAME), CHORD (CR_CH_NAME), VOICING, SAMPLED (0 EACH KEY, 1 C2, 2 G2, 3 C3, 4 G3, 5 C4), DUST, VINYL,
+ * WOBBLE, DECAY (127: as recorded / held), START, TOUCH, the filter, attack and release */
+#define CR(src, ch, vc, at, dust, vin, wob, dec, st, velo, cut, aa, ar) P_TYPE, T_CR, P_CR_SRC, CR_SV(src), P_CR_CHORD, CR_V(ch, NCRCH), \
+    P_CR_VOICING, CR_V(vc, NCRVC), P_CR_AT, CR_V(at, NCRAT), P_CR_DUST, dust, P_CR_VINYL, vin, P_CR_WOBBLE, wob, P_CR_DECAY, dec, P_CR_START, st, \
+    P_CR_VELO, velo, P_CUTOFF, cut, P_RESO, 0, P_FENV_AMT, 64, P_AA, aa, P_AR, ar, P_MODE, M_POLY, P_GLIDE, 0
+static const uint8_t PR_DUSTY[] = {CR(0, 8, 0, 3, 45, 40, 35, 127, 0, 70, 98, 0, 62), 255};      /* e-piano, a minor 9th taken at C3 */
+static const uint8_t PR_VIBECH[] = {CR(1, 6, 0, 5, 40, 35, 30, 127, 0, 70, 104, 0, 66), 255};     /* vibes, major 7th at C4 */
+static const uint8_t PR_MUTE[] = {CR(4, 5, 0, 4, 50, 45, 30, 72, 0, 60, 96, 0, 50), P_VOLUME, 125, 255};         /* muted trumpets, a minor 7th stab */
+static const uint8_t PR_UPRIGHT[] = {CR(3, 0, 0, 0, 30, 25, 15, 127, 0, 80, 92, 0, 48), P_MODE, M_MONO, P_VOLUME, 125, 255};   /* the double bass, each key its own */
+static const uint8_t PR_FLCHOP[] = {CR(5, 0, 0, 5, 50, 40, 40, 90, 18, 50, 100, 0, 56), P_VOLUME, 125, 255};     /* one flute note at C4, its attack chopped */
+static const uint8_t PR_HORNS[] = {CR(6, 10, 1, 3, 48, 40, 25, 66, 0, 70, 94, 0, 48), P_VOLUME, 125, 255};       /* trombones, a 9th, short */
+static const uint8_t PR_OLDPNO[] = {CR(2, 0, 0, 0, 42, 50, 45, 127, 0, 85, 100, 0, 58), P_VOLUME, 125, 255};     /* the upright off a worn record */
+static const uint8_t PR_PNO11[] = {CR(2, 11, 0, 3, 46, 45, 35, 127, 0, 75, 96, 0, 58), P_VOLUME, 125, 255};      /* piano, a minor 11th at C3 */
+static const uint8_t PR_HARP[] = {CR(7, 9, 1, 3, 40, 40, 30, 127, 0, 70, 104, 0, 64), P_VOLUME, 125, 255};       /* harp, an open major 9th */
+static const uint8_t PR_RH13[] = {CR(0, 12, 1, 2, 50, 40, 40, 127, 0, 70, 94, 0, 62), 255};       /* e-piano, a 13th taken low */
+static const uint8_t PR_NIGHT[] = {CR(1, 8, 2, 3, 62, 50, 45, 127, 0, 60, 84, 0, 70), 255};       /* vibes, a wide minor 9th, dark */
+static const uint8_t PR_TPT[] = {CR(4, 0, 0, 0, 25, 30, 20, 127, 0, 70, 108, 6, 52), 255};        /* the muted trumpet alone */
+static const uint8_t PR_SUBUP[] = {CR(3, 0, 0, 1, 70, 35, 20, 127, 0, 80, 84, 0, 48), P_MODE, M_MONO, P_VOLUME, 125, 255};   /* the bass taken at C2 and slowed: grit */
+static const uint8_t PR_FL69[] = {CR(5, 13, 0, 5, 45, 40, 35, 127, 0, 50, 100, 10, 66), 255};     /* flutes, a 6/9 */
+static const uint8_t PR_LOKEYS[] = {CR(0, 0, 0, 0, 80, 60, 50, 127, 0, 80, 90, 0, 60), 255};      /* the e-piano through 8 bits */
+static const uint8_t PR_BONEPAD[] = {CR(6, 5, 1, 0, 35, 30, 30, 127, 0, 50, 92, 46, 80), 255};    /* trombones, a slow minor 7th */
+/* (0.47) three more double basses */
+static const uint8_t PR_WALK[] = {CR(3, 0, 0, 0, 12, 12, 8, 127, 0, 90, 104, 0, 44), P_MODE, M_MONO, P_VOLUME, 125, 255};   /* the plucked bass nearly clean: a walking line */
+static const uint8_t PR_DIGIN[] = {CR(8, 0, 0, 0, 34, 28, 15, 127, 0, 95, 98, 0, 46), P_MODE, M_MONO, P_VOLUME, 127, 255};  /* plucked hard, a little dust */
+static const uint8_t PR_ARCO[] = {CR(9, 0, 0, 0, 30, 30, 25, 127, 0, 60, 96, 14, 58), P_MODE, M_MONO, P_GLIDE, 12, P_VOLUME, 120, 255};   /* bowed, sliding a little */
+static const factory_t FACT_CR[] = {
+    {"DUSTY KEYS", PR_DUSTY}, {"VIBE CHORD", PR_VIBECH}, {"MUTE STAB", PR_MUTE}, {"UPRIGHT", PR_UPRIGHT}, {"FLUTE CHOP", PR_FLCHOP}, {"HORN STABS", PR_HORNS},
+    {"OLD PIANO", PR_OLDPNO}, {"PIANO M11", PR_PNO11}, {"HARP DUST", PR_HARP}, {"E-PIANO 13", PR_RH13}, {"LATE NIGHT", PR_NIGHT}, {"MUTED TPT", PR_TPT},
+    {"SLOW BASS", PR_SUBUP}, {"FLUTES 6/9", PR_FL69}, {"LO KEYS", PR_LOKEYS}, {"BONE PAD", PR_BONEPAD},
+    {"WALKING", PR_WALK}, {"DIG IN", PR_DIGIN}, {"ARCO BASS", PR_ARCO},
+};
+#undef CR
 typedef struct { const factory_t *f; uint32_t n; } fseg_t;
 #define SEG(a) {a, sizeof a / sizeof a[0]}
 static const fseg_t BANK_SEG[NBANK][4] = {
-    [BK_DRUMS] = {SEG(FACT_DRUMS), SEG(FACT_DRUMS2)},
+    [BK_DRUMS] = {SEG(FACT_DRUMS), SEG(FACT_DRUMS2), SEG(FACT_DRUMS3)},
     [BK_BASS] = {SEG(FACT_BASS), SEG(FACT_BASS2)},
     [BK_SYNTH] = {SEG(FACTORY), SEG(FACT_SYNTH2)},
     [BK_DX] = {SEG(FACT_DX2)},
@@ -597,10 +639,11 @@ static const fseg_t BANK_SEG[NBANK][4] = {
     [BK_SMP] = {SEG(FACT_SMP)},
     [BK_MIDI] = {SEG(FACT_MIDI), SEG(FACT_MIDI2)},
     [BK_MEL] = {SEG(FACT_MEL)},
+    [BK_CR] = {SEG(FACT_CR)},
 };
 #undef SEG
 static const factory_t *const BANK_INIT[NBANK] = {&FACT_DRUMS_INIT, &FACT_BASS_INIT, &FACT_SYNTH_INIT, &FACT_DX_INIT, &FACT_WT_INIT, &FACT_STR_INIT,
-                                                  &FACT_GP[0], &FACT_EP[0], &FACT_SMP_INIT, &FACT_MIDI[0], &FACT_MEL_INIT};
+                                                  &FACT_GP[0], &FACT_EP[0], &FACT_SMP_INIT, &FACT_MIDI[0], &FACT_MEL_INIT, &FACT_CR[0]};
 static const factory_t *bank_factory(uint32_t b, uint32_t s)   /* slot s of bank b: its factory sound, 0 = an INIT slot */
 {
     for (uint32_t k = 0; k < 4u && BANK_SEG[b][k].f; k++) { if (s < BANK_SEG[b][k].n) return &BANK_SEG[b][k].f[s]; s -= BANK_SEG[b][k].n; }

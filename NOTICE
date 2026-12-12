@@ -10,12 +10,17 @@ This program contains parts from others:
    Changes: ported to C, integer only, one LFO per note, no portamento / MTS / pitch bend;
    port and integration Copyright (C) 2026 Sven Trogus, GPL-3.0.
 
-2. Acoustic and hip hop drum kits (bm_realkit.h, bm_hiphop.h)
+2. Acoustic, hip hop and jazz drum kits (bm_realkit.h, bm_hiphop.h, bm_jazzkit.h)
    Made from "Virtuosity Drums" by Versilian Studios
    (https://github.com/sfzinstruments/virtuosity_drums), CC0-1.0 (public domain dedication).
    Mixed, tuned, compressed and resampled for BOOM FM.
 
-3. The PIANO kind's recordings are NOT included: they were sampled from a digital piano whose sound belongs to its
+3. The CRATE kind's recordings (bm_crate.h: PIANO, BASS, TRUMPET, FLUTE, TROMBONE, HARP)
+   Made from "VSCO 2 Community Edition" by Versilian Studios – recorded by Sam Gossner and Simon Dalzell
+   (https://github.com/sgossner/VSCO-2-CE), CC0-1.0 (public domain dedication).
+   Tuned, cut, looped and resampled for BOOM FM; its E-PIANO and VIBES are computed (boom/crate/mkcrate.py).
+
+4. The PIANO kind's recordings are NOT included: they were sampled from a digital piano whose sound belongs to its
    maker. bm_grand.h holds silence instead; private builds add bm_grand_private.h + bm_grand_d*.inc (git-ignored).
 
 Product names such as 808, DX7, MPC or SP-1200 are trademarks of their owners and are used only

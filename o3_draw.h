@@ -69,6 +69,59 @@ static void softkeys(const char *const *f, uint32_t on_mask)
     }
     for (int i = 0; i < 6; i++) vibe_label(VB_K1 + i, KEY_NAME[i]);   /* (SHIFT held: main.c names them by the scale) */
 }
+/* (0.44, Sven: "kleine Icons für die Synths") the track's instrument as a 16 x 16 picture: in TRACKS' rows and in the header.
+ * c = its colour, bg = what it stands on (the MIDI socket is cut out of a disc) */
+static void trk_icon(uint32_t type, int x, int y, uint32_t c, uint32_t bg)
+{
+    float X = (float)x, Y = (float)y; int i;
+    switch (type) {
+    case T_DRUMS:                               /* a drum and two sticks */
+        vg_frame(x + 2, y + 7, 12, 8, 2, c);
+        vg_line(X + 1, Y + 1, X + 6, Y + 5, 1.6f, c); vg_line(X + 15, Y + 1, X + 10, Y + 5, 1.6f, c); break;
+    case T_BASS:                                /* one slow wave on the ground */
+        for (i = 0; i < 12; i++) vg_line(X + 2 + (float)i, Y + 7 - 5.0f * vd_sin((float)i / 12.0f), X + 3 + (float)i, Y + 7 - 5.0f * vd_sin((float)(i + 1) / 12.0f), 1.8f, c);
+        vg_rect(x + 1, y + 14, 14, 2, c); break;
+    case T_DX:                                  /* four operators, linked */
+        vg_frame(x + 1, y + 1, 6, 6, 2, c); vg_frame(x + 9, y + 1, 6, 6, 2, c); vg_frame(x + 1, y + 9, 6, 6, 2, c); vg_frame(x + 9, y + 9, 6, 6, 2, c);
+        vg_rect(x + 7, y + 3, 2, 2, c); vg_rect(x + 3, y + 7, 2, 2, c); vg_rect(x + 11, y + 7, 2, 2, c); break;
+    case T_STR:                                 /* four strings and the bow across */
+        for (i = 0; i < 4; i++) vg_rect(x + 3 + i * 3, y + 1, 1, 14, c);
+        vg_line(X + 0.5f, Y + 12, X + 15.5f, Y + 4, 1.8f, c); break;
+    case T_SMP: {                               /* a piece of sound */
+        static const uint8_t H[7] = {4, 10, 6, 14, 8, 12, 4};
+        for (i = 0; i < 7; i++) vg_rect(x + 1 + i * 2, y + 8 - H[i] / 2, 1, H[i], c);
+        vg_rect(x + 15, y + 7, 1, 2, c); break; }
+    case T_MIDI:                                /* the round socket */
+        vg_circle(X + 8, Y + 8, 7.5f, c); vg_circle(X + 8, Y + 8, 5.8f, bg);
+        vg_rect(x + 7, y + 1, 2, 3, c); vg_rect(x + 4, y + 8, 2, 2, c); vg_rect(x + 7, y + 10, 2, 2, c); vg_rect(x + 10, y + 8, 2, 2, c); break;
+    case T_EP:                                  /* tines, long to short */
+        for (i = 0; i < 4; i++) { vg_rect(x + 2 + i * 4, y + 3 + i * 3, 1, 11 - i * 3, c); vg_rect(x + 1 + i * 4, y + 2 + i * 3, 3, 3, c); }
+        vg_rect(x + 1, y + 14, 14, 2, c); break;
+    case T_WT:                                  /* waves one behind the other */
+        for (int k = 0; k < 3; k++) for (i = 0; i < 10; i++)
+            vg_line(X + 1 + (float)k * 2 + (float)i, Y + 4 + (float)k * 4 - 2.2f * vd_sin((float)i / 10.0f), X + 2 + (float)k * 2 + (float)i, Y + 4 + (float)k * 4 - 2.2f * vd_sin((float)(i + 1) / 10.0f), 1.5f, c);
+        break;
+    case T_CR:                                  /* (0.46, Sven 12.12.: "die Trompete, Alter!") a trumpet: mouthpiece, tube, three valves, the loop under them, the bell */
+        vg_rect(x, y + 6, 2, 4, c);
+        vg_rect(x + 1, y + 7, 10, 2, c);
+        vg_tri(x + 7, y + 8, x + 16, y + 1, x + 16, y + 15, c);
+        vg_rect(x + 3, y + 3, 2, 4, c); vg_rect(x + 6, y + 2, 2, 5, c); vg_rect(x + 9, y + 3, 2, 4, c);
+        vg_frame(x + 3, y + 9, 7, 4, 1, c);
+        break;
+    case T_GP:                                  /* keys */
+        vg_frame(x + 1, y + 2, 15, 12, 1, c);
+        for (i = 0; i < 3; i++) { vg_rect(x + 4 + i * 4, y + 2, 2, 7, c); vg_rect(x + 5 + i * 4, y + 9, 1, 5, c); }
+        break;
+    case T_CV:                                  /* keys between two strings */
+        vg_rect(x + 1, y + 1, 14, 1, c); vg_rect(x + 1, y + 14, 14, 1, c); vg_frame(x + 1, y + 4, 15, 8, 1, c);
+        for (i = 0; i < 4; i++) vg_rect(x + 4 + i * 3, y + 4, 1, 8, c);
+        break;
+    default:                                    /* OBERVAVE (and MEL): the sawtooth */
+        vg_line(X + 1, Y + 13, X + 8, Y + 3, 1.8f, c); vg_rect(x + 7, y + 3, 2, 11, c);
+        vg_line(X + 8, Y + 13, X + 15, Y + 3, 1.8f, c); vg_rect(x + 14, y + 3, 2, 11, c); break;
+    }
+}
+static uint32_t trk_icon_of(uint32_t t) { uint32_t ty = trk_type(t); return ty == T_EP && live_p[t % NTRK].v[P_EP_CLAV] ? T_CV : ty; }   /* (a CLAV is an E-PIANO set to it) */
 static void track_letters(int x, int y)         /* A-H (0.11: 11 px apart, eight fit where six stood): the selected one bright and underlined, muted ones red */
 {
     for (uint32_t t = 0; t < NTRK; t++) {
@@ -115,19 +168,24 @@ static void header(const char *title, uint32_t title_rgb)
     char b[24], n[PATCH_NAME + 1];
     vg_text(title, 12, 8, VG_MED, title_rgb, VG_LEFT);
     track_letters(172, 7);
+    if (!(ctl_au_type >> sel & 1u)) trk_icon(trk_icon_of(sel), 259, 9, TRK_RGB[sel], BG);   /* (0.44) what plays on the track */
     if (ctl_au_type >> sel & 1u) vg_text("AUDIO TRACK", 272, 8, VG_MED, TRK_RGB[sel], VG_LEFT);   /* (3.7) */
     else if (trk_type(sel) == T_MIDI) {         /* (0.30) a MIDI track: its channel in the header */
-        fmt_u(b, live_p[sel].v[P_MI_CH] % 16u + 1u); { char m[16] = "MIDI · CH "; scat(m, b); vg_text(m, 272, 8, VG_MED, TRK_RGB[sel], VG_LEFT); }
+        fmt_u(b, live_p[sel].v[P_MI_CH] % 16u + 1u); { char m[16] = "MIDI · CH "; scat(m, b); vg_text(m, 281, 8, VG_MED, TRK_RGB[sel], VG_LEFT); }
     }
     else {
         fmt_u(b, prog_num(trk_prog[sel])); prog_name(trk_prog[sel], n);
-        vg_text(b, 282, 8, VG_MED, TRK_RGB[sel], VG_RIGHT);
-        vg_text(n, 287, 8, VG_MED, trk_edited[sel] ? ACCENT : FG, VG_LEFT);
+        vg_text(b, 300, 8, VG_MED, TRK_RGB[sel], VG_RIGHT);
+        vg_text(n, 305, 8, VG_MED, trk_edited[sel] ? ACCENT : FG, VG_LEFT);
     }
     fmt_u(b, ctl_daw_quarter ? (60u * obv_fs + ctl_daw_quarter / 2u) / ctl_daw_quarter : set.tempo);   /* (a DAW's tempo: green) */
     vg_text(b, 422, 8, VG_MED, ctl_daw_quarter ? GREEN : DIM, VG_RIGHT);
     if (ctl_seq_run) vg_tri(427, 9, 439, 16, 427, 23, GREEN); else vg_rect(427, 10, 11, 11, MUTED);
     in_meter(446, 6, 24);
+    {   /* (0.46) MIDI IN: a dot beside the meters, lit for a moment by every message that comes in */
+        int lit = midi_in_ms && o3_ms - midi_in_ms < 140u, low = in_meter_on();
+        vg_circle(low ? 442.5f : 449.5f, low ? 27.5f : 18.0f, 3.0f, lit ? 0x2BFFB4 : CELL2);
+    }
     out_meters(458, 6, 24);
     for (int i = 0; i < CW; i += 4) vg_rect(10 + i, 33, 4, 2, vg_mix(0xFF2E97, 0x00E5FF, (float)i / CW));   /* (BOOM: a neon line, pink to cyan) */
 }

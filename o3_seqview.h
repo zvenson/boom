@@ -18,9 +18,9 @@ static void view_tabs(void)
 {
     static const uint8_t V[4] = {SV_TRACKS, SV_STEPS, SV_TRACK, SV_SLOTS};
     for (int i = 0; i < 4; i++) {
-        int x = CX0 + i * COLW, on = V[i] == seq_view;
+        int x = CX0 + i * COLW, on = V[i] == seq_view || (V[i] == SV_STEPS && seq_view == SV_BEAT);
         vg_round(x, 41, COLW - 6, 26, 5, on ? KEY_RGB[CK_SEQ] : CELL);
-        vg_text(V[i] == SV_STEPS && au_is(sel) ? "CUT" : V[i] == SV_STEPS && seq_shift ? "STEP+" : V[i] == SV_TRACK && seq_shift ? "TRACK+" : SV_NAME[V[i]], x + (COLW - 6) / 2, 46, VG_MED, on ? 0x000000 : DIM, VG_CENTER);
+        vg_text(V[i] == SV_STEPS && seq_view == SV_BEAT ? "BEAT" : V[i] == SV_STEPS && au_is(sel) ? "CUT" : V[i] == SV_STEPS && seq_shift ? "STEP+" : V[i] == SV_TRACK && seq_shift ? "TRACK+" : SV_NAME[V[i]], x + (COLW - 6) / 2, 46, VG_MED, on ? 0x000000 : DIM, VG_CENTER);
     }
 }
 static void state_text(uint32_t t, int x, int y)
@@ -43,7 +43,8 @@ static void tracks_view(void)                   /* the four in view one under th
         if (au_is(t)) { au_row(t, y, on); state_text(t, 452, y + 6); continue; }   /* (3.7) an audio track */
         fmt_u(b, prog_num(trk_prog[t])); prog_name(trk_prog[t], n); scat(b, " "); scat(b, n);
         if (trk_type(t) == T_MIDI) { b[0] = 0; scat(b, "MIDI · CH "); fmt_u(b + slen(b), live_p[t].v[P_MI_CH] % 16u + 1u); }   /* (0.30) its channel, whatever the sound's name */
-        vg_text(b, CX0 + 34, y + 6, VG_MED, on ? FG : DIM, VG_LEFT);
+        trk_icon(trk_icon_of(t), CX0 + 32, y + 7, on ? FG : DIM, on ? vg_mix(BG, c, 0.38f) : CELL);   /* (0.44) its instrument */
+        vg_text(b, CX0 + 53, y + 6, VG_MED, on ? FG : DIM, VG_LEFT);
         for (uint32_t s = 0; s < 16u; s++) {    /* the bar playing (stopped: the first) */
             uint32_t i = pg * pw + s; const step_t *st = seq_step(t, i);
             int x = 178 + (int)s * 12, have = i < len && st->note[0] && !(st->ratch & STEP_OFF);
@@ -109,7 +110,7 @@ static void step_strip(uint32_t t)              /* (0.32) STEPS: the whole track
     }
     if (ctl_seq_run && ctl_trk_on >> t & 1u) vg_rect(CX0 + (int)((uint64_t)(ui_seq_pos[t] % len) * CW / len), Y, 2, H, 0xFFFFFF);
 }
-static void drum_grid_view(void)
+static void drum_grid_view(const char *hint)     /* (0.44) hint: BEAT's line under the grid, 0: STEPS' own */
 {
     const char *const *RN = kit_names(live_p[sel].v[P_KIT_SRC]);   /* (0.13: the acoustic kit's rows) */
     uint32_t t = sel, len = pat.trk[t].len, pg = seq_pg[t], pos = ui_seq_pos[t] % len, pw = seq_pw(t), row = drum_row[t] % NDRUM;
@@ -143,12 +144,12 @@ static void drum_grid_view(void)
     scat(b, follow_text(t));
     vg_text(b, 470, 186, VG_MED, ctl_seq_run && pos / pw != pg ? ACCENT : DIM, VG_RIGHT);
     if (rec) vg_text(rec == REC_ON ? "\xe2\x97\x8f REC" : "REC ARMED", CX0, 186, VG_MED, RED, VG_LEFT);
-    else vg_text(seq_shift ? "SHIFT: RATCHET \xc2\xb7 CHANCE \xc2\xb7 ON/OFF" : "DATA: STEP \xc2\xb7 PUSH: ON/OFF \xc2\xb7 PADS TOO", CX0, 186, VG_MED, MUTED, VG_LEFT);
+    else vg_text(hint ? hint : seq_shift ? (drum_grid() ? "SHIFT: THE DRUM'S LEVEL \xc2\xb7 RATCHET \xc2\xb7 CHANCE" : "SHIFT: RATCHET \xc2\xb7 CHANCE \xc2\xb7 ON/OFF") : "A: STEP \xc2\xb7 B: DRUM \xc2\xb7 DATA PUSH: ON/OFF \xc2\xb7 SEQ: BEAT", CX0, 186, VG_MED, hint ? DIM : MUTED, VG_LEFT);
 }
 static void steps_view(void)                    /* the cursor's bar: a kit's drum grid, else the piano roll */
 {
     if (au_is(sel)) { au_view(); return; }      /* (3.7) an audio track: its take */
-    if (drum_grid() && pat.trk[sel].len) { drum_grid_view(); return; }   /* (BOOM 0.5) a DRUMS track: the grid */
+    if (drum_grid() && pat.trk[sel].len) { drum_grid_view(0); return; }   /* (BOOM 0.5) a DRUMS track: the grid */
     /* (BOOM 0.14) the PIANO ROLL: twelve pitches (the highest on top) x the 16 steps of the bar shown, the drum grid's
      * columns; a note in the track's colour, brighter the harder; the chosen row framed, black keys' rows darker, a
      * mark at the top / bottom edge where a step has notes above / below the window */
@@ -276,6 +277,14 @@ static void tm_view(uint32_t t)                 /* (0.32) TRACK: the track as a 
     }
     vg_text(b, CX0, 186, VG_MED, grow ? RED : DIM, VG_LEFT);
 }
+static void beat_view(void)                     /* (0.44) the BEAT CREATOR: the grid it writes, its style under it */
+{
+    char b[64];
+    if (!drum_grid()) { vg_text("BEAT: FOR A DRUMS TRACK", 240, 120, VG_MED, DIM, VG_CENTER); return; }
+    beat_hint(b);
+    if (pat.trk[sel].len) drum_grid_view(b);
+    else { vg_text("TURN A KNOB: THE BEAT GOES INTO THIS TRACK", 240, 110, VG_MED, DIM, VG_CENTER); vg_text(b, 240, 134, VG_MED, MUTED, VG_CENTER); }
+}
 static void track_view(void)                    /* the whole track as a time line (0.32: as TIME's – Sven: "ist viel besser") */
 {
     if (au_is(sel)) { au_view(); return; }
@@ -291,8 +300,8 @@ static void slots_view(void)                    /* 8 patterns a page (64 in all,
         if (n == slot_sel) vg_frame(x, y, COLW - 6, 50, 2, FG);
         b[0] = 'P'; fmt_u(b + 1, n + 1u);
         vg_text(b, x + 10, y + 3, VG_BIG, now ? FG : DIM, VG_LEFT);
-        vg_text(now ? "PLAYING" : nx ? "NEXT" : pat_used >> n & 1u ? "used" : "empty", x + 10, y + 30, VG_MED,
-                now ? GREEN : nx ? (blink() ? ACCENT : MUTED) : MUTED, VG_LEFT);
+        vg_text(set.pat_nm[n][0] ? set.pat_nm[n] : now ? "PLAYING" : nx ? "NEXT" : pat_used >> n & 1u ? "used" : "empty", x + 10, y + 30, VG_MED,   /* (0.46) its name, in its state's colour */
+                now ? GREEN : nx ? (blink() ? ACCENT : MUTED) : set.pat_nm[n][0] ? FG : MUTED, VG_LEFT);
         if (now && ctl_seq_run) {               /* the beats of the bar (track A's meter; 9/8, 12/8: smaller) */
             uint32_t nb = METER[meter_of(0)].den8 ? song_e8() : song_e8() / 2u, w = nb > 7u ? 6u : 10u;
             for (uint32_t q = 0; q < nb; q++)
@@ -301,7 +310,7 @@ static void slots_view(void)                    /* 8 patterns a page (64 in all,
     }
     {   /* which page of 8, and where the playing one is */
         char t[48]; t[0] = 0; scat(t, "PAGE "); fmt_u(t + slen(t), pg + 1u); scat(t, "/"); fmt_u(t + slen(t), (NPAT + 7u) / 8u);
-        scat(t, " · KNOB 1 FAST: A PAGE"); if (set.pat / 8u != pg) { scat(t, " · PLAYING P"); fmt_u(t + slen(t), set.pat + 1u); }
+        scat(t, seq_shift ? " · SHIFT + 4: CLEAR" : " · 2: MOVE · SHIFT + 4: CLEAR"); if (set.pat / 8u != pg) { scat(t, " · PLAYING P"); fmt_u(t + slen(t), set.pat + 1u); }
         vg_text(t, CX0, 186, VG_MED, DIM, VG_LEFT);
         for (uint32_t q = 0; q < (NPAT + 7u) / 8u; q++) vg_rect(470 - (int)((NPAT + 7u) / 8u - q) * 12, 190, 9, 9, q == pg ? FG : q == set.pat / 8u ? GREEN : CELL2);
     }
@@ -312,6 +321,7 @@ static void seq_view_draw(void)
     view_tabs();
     if (seq_view == SV_TRACKS) tracks_view();
     else if (SV_ENTRY(seq_view)) steps_view();
+    else if (seq_view == SV_BEAT) beat_view();
     else if (seq_view == SV_TRACK) track_view();
     else slots_view();
     seq_knobs(k);

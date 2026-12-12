@@ -230,6 +230,15 @@ static void au_queue(uint32_t n) { au_fill(&au_q, &paud[n % NPAT]); RING_PUBLISH
 static void cut_from_reset(void);
 static void au_pattern(void) { if (!ctl_seq_run) ctl_au_swap = 0; cut_from_reset(); au_apply(); }   /* (o3_seq.h) the pattern changed: stopped, or the panel followed the swap */
 static void au_pat_copied(uint32_t from, uint32_t to) { paud[to % NPAT] = paud[from % NPAT]; aud_dirty |= 1ull << (to % NPAT); }
+static void au_slot_empty(uint32_t n) { n %= NPAT; aud_init(&paud[n]); aud_dirty &= ~(1ull << n); }   /* (0.47, PATTERNS' CLEAR / MOVE; its file: pat_slot_empty) */
+static void au_slot_swap(uint32_t a, uint32_t b, int ua, int ub)
+{
+    static aud_t ta;
+    a %= NPAT; b %= NPAT;
+    ta = paud[a]; paud[a] = paud[b]; paud[b] = ta;
+    if (ua) aud_dirty |= 1ull << a;
+    if (ub) aud_dirty |= 1ull << b;
+}
 
 /* ---- saving a take: a WAV, written a piece at a time from the draw (the card is never touched from the audio) */
 static struct { int h; uint32_t off, total; uint8_t hdr[44]; char path[VIBE_MEDIA_PATH]; } sv;
@@ -715,7 +724,7 @@ static int au_turn(uint32_t knob, int32_t e)
         if (nx == (int32_t)NTYPE_ORDER) { au_type_toggle(t); return 1; }
         if (au) au_type_toggle(t);
         { uint32_t ty = TYPE_ORDER[nx];
-          trk_set_type(t, ty); set_touch(); say_trk(ty == T_DRUMS ? ": DRUMS" : ty == T_BASS ? ": BASS (808)" : ty == T_SYNTH ? ": OBERVAVE" : ty == T_DX ? ": DX" : ty == T_WT ? ": WAVETABLE" : ty == T_GP ? ": PIANO" : ty == T_STR ? ": STRINGS" : ty == T_SMP ? ": SAMPLER" : ty == T_EP ? ": E-PIANO" : ": MIDI – ONLY OUT, CH ON THE MIDI PAGE", t); }
+          trk_set_type(t, ty); set_touch(); say_trk(ty == T_DRUMS ? ": DRUMS" : ty == T_BASS ? ": BASS (808)" : ty == T_SYNTH ? ": OBERVAVE" : ty == T_DX ? ": DX" : ty == T_WT ? ": WAVETABLE" : ty == T_GP ? ": PIANO" : ty == T_CR ? ": CRATE" : ty == T_STR ? ": STRINGS" : ty == T_SMP ? ": SAMPLER" : ty == T_EP ? ": E-PIANO" : ": MIDI – ONLY OUT, CH ON THE MIDI PAGE", t); }
         return 1; }
     case AK_PLAYS: if (AU.type >> t & 1u) return 1;
         set.trk_daw = (uint8_t)(e > 0 ? set.trk_daw | 1u << t : set.trk_daw & ~(1u << t)); mix_apply(); set_touch();
@@ -988,7 +997,8 @@ static void snd_under(uint32_t sx)              /* below the knobs: the take, or
                                               "E-PIANO: tines, reeds or a CLAV (MODEL) – the pickup, tremolo / wah (8 voices).",
                                               "WAVETABLE: 8 tables, POSITION moves through them – 2 oscillators + sub.",
                                               "PIANO: a sampled concert grand – the touch picks the recording (8 voices).",
-                                              "CLAV: (inside E-PIANO now – MODEL CLAV)."};
+                                              "CLAV: (inside E-PIANO now – MODEL CLAV).",
+                                              "CRATE: keys, horns, bass as off an old record – one key plays a chord."};
         vg_text(AU.type >> t & 1u ? "AUDIO: the track plays what was recorded or loaded onto it." : TT[trk_type(t)], 240, 214, VG_MED, DIM, VG_CENTER);
         vg_text("KNOB 1: the kind – in this pattern · a new kind loads its first sound", 240, 236, VG_MED, MUTED, VG_CENTER);
         vg_text("PLAYS: SEQ / DAW · OUT: own output · MIDI IN: CH n = always that channel", 240, 256, VG_SMALL, MUTED, VG_CENTER);

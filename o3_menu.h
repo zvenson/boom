@@ -49,7 +49,7 @@ static void overview(void)
     {   /* the pads, row by row */
         int dr = trk_type(sel) == T_DRUMS;
         static const char *const TROWS6[4] = {"START A–D", "START E–H", "NOTES", "NOTES"};   /* (0.41: fixed; SHIFT + pad: choose) */
-        const char *const ROWS[4] = {"START A–D", "START E–H", dr ? (live_p[sel].v[P_KIT_SRC] == 2u ? "KICK SNARE SNARE 2 RIM" : live_p[sel].v[P_KIT_SRC] ? "KICK SNARE TOM HI TOM LO" : "KICK SNARE CLAP RIM") : "NOTES", dr ? (live_p[sel].v[P_KIT_SRC] == 2u ? "HAT OPEN KICK 2 CRASH" : live_p[sel].v[P_KIT_SRC] ? "HAT OPEN RIDE CRASH" : "CH OH SNAP PERC") : set.sc_pads ? "NOTES" : "NOTES: SCALE"};
+        const char *const ROWS[4] = {"START A–D", "START E–H", dr ? (live_p[sel].v[P_KIT_SRC] == 3u ? "KICK SNARE CROSS TOM" : live_p[sel].v[P_KIT_SRC] == 2u ? "KICK SNARE SNARE 2 RIM" : live_p[sel].v[P_KIT_SRC] ? "KICK SNARE TOM HI TOM LO" : "KICK SNARE CLAP RIM") : "NOTES", dr ? (live_p[sel].v[P_KIT_SRC] == 2u ? "HAT OPEN KICK 2 CRASH" : live_p[sel].v[P_KIT_SRC] ? "HAT OPEN RIDE CRASH" : "CH OH SNAP PERC") : set.sc_pads ? "NOTES" : "NOTES: SCALE"};
         static const char *const MROWS[4] = {"START A–D", "START E–H", "MUTE A–D (+SHIFT SOLO)", "MUTE E–H (+SHIFT SOLO)"};
         static const char *const SROWS[4] = {"STEPS 1–4", "STEPS 5–8", "STEPS 9–12", "STEPS 13–16"};
         const char *const *TROWS = TROWS6;

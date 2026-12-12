@@ -124,12 +124,12 @@ static void f_refresh(void)                     /* the list for the mode (PENDIN
 }
 
 /* ---- a project: "BOMPRJ1" 0, u32 count, then per file: name (16 bytes), u32 size, its bytes */
-#define NPRJ_F (3u + NPSECT_OLD + NPSECT)        /* settings, takes (3.7), takes2, plob0 .. plob4 (before 0.41: read, carried into the banks), pbank0 .. pbank10 */
+#define NPRJ_F (3u + NPSECT_OLD + NPSECT)        /* settings, takes (3.7), takes2, plob0 .. plob4 (before 0.41: read, carried into the banks), pbank0 .. pbank11 (0.46: CRATE's) */
 #define NPRJ (NPRJ_F + 3u * NPAT)                /*   then blob<n>, psnd<n>, paud<n> (matched by name: an older song without plob4 = factory there) */
 static const char *prj_file(uint32_t i)
 {
     static const char *const F[3u + NPSECT_OLD] = {"settings", "takes", "takes2", "plob0", "plob1", "plob2", "plob3", "plob4"};
-    _Static_assert(NPSECT == 11u, "a bank more: its sector is in the song by ps_file (RESET ALL's too, o3_mixer.h)");
+    _Static_assert(NPSECT == 12u, "a bank more: its sector is in the song by ps_file (RESET ALL's too, o3_mixer.h)");
     if (i < 3u + NPSECT_OLD) return F[i];
     if (i < NPRJ_F) return ps_file(i - 3u - NPSECT_OLD);
     i -= NPRJ_F;
@@ -426,6 +426,11 @@ static void pat_save(void)
     if (pj.h || pj.load || pj.make || ps.on) return;
     if (tk_save_q || sv_k || ctl_au_rq || ld_k || ld_q) { say("A TAKE IS STILL BEING SAVED – AGAIN IN A MOMENT"); return; }
     ct_name(ps.nm, "PATTERN", ""); ps.on = 1; ps.wait = 0;
+    {   /* (0.46) the pattern is called what it is saved as – unless that is only the name SAVE offered ("… P3") */
+        char d[8]; uint32_t l = slen(ps.nm), dl; d[0] = 'P'; fmt_u(d + 1, set.pat % NPAT + 1u); dl = slen(d);
+        _Static_assert(NPAT == 64u, "set.pat_nm holds 64 names");
+        if (!(l >= dl && !memcmp(ps.nm + l - dl, d, dl) && (l == dl || ps.nm[l - dl - 1u] == ' '))) { pat_nm_set(set.pat, ps.nm); set_touch(); }
+    }
     for (t = 0; t < NAU; t++) {                 /* its takes as "<NAME> <T>.wav" (the names the host gives come into the file) */
         uint32_t k = (AU.type >> t & 1u) ? au_k(t) : 0u;
         ps.k[t] = k;
@@ -468,6 +473,7 @@ static void pat_loaded(void)
     p = ct_find("paud", &sz);
     if (!p || aud_des(p, sz, &paud[n])) aud_init(&paud[n]);
     for (uint32_t t = 0; t < NAU; t++) paud[n].take[t] = 0;   /* (its takes are the other machine's: the WAVs bring them) */
+    if (f_cur < f_n) { pat_nm_set(n, f_lab[f_cur]); set_touch(); }   /* (0.46) it is called as its file */
     pats_dirty |= 1ull << n; snd_dirty |= 1ull << n; aud_dirty |= 1ull << n; pat_used |= 1ull << n; store_t = o3_ms;
     if (here) {
         pat = pats[n];
@@ -499,7 +505,7 @@ static void prj_new(void)
     ctl_seq_run = 0;
     for (uint32_t n = 0; n < NPAT; n++) { vibe_store_delete(PB_FILE_N(n)); vibe_store_delete(PS_FILE_N(n)); vibe_store_delete(pat_fname("paud", n)); }
     vibe_store_delete("takes"); vibe_store_delete("takes2");
-    memset(set.song, 0, sizeof set.song); set.pat = 0; set_touch(); store_force = 1; store_poll(); store_force = 0;
+    memset(set.song, 0, sizeof set.song); memset(set.pat_nm, 0, sizeof set.pat_nm); set.pat = 0; set_touch(); store_force = 1; store_poll(); store_force = 0;
     memset(&takes2, 0, sizeof takes2);
     prj_restart();
     nm_ready = 0; f_stale = 1;

@@ -3,8 +3,8 @@
  * bar, the 8 patterns. The logic is OberVave 2.0's (obervave.c), without the FM-1's layers and flash: all 8 patterns
  * live in memory and are saved ~1.5 s after a change, also while playing. Playing them is obv_seq.h's (the "ISR"). */
 enum { REC_OFF, REC_READY, REC_ON };            /* REC: off, armed (the first note starts the loop), recording */
-enum { SV_TRACKS, SV_STEPS, SV_MORE, SV_TRACK, SV_SLOTS, NSV };   /* STEP+ (SV_MORE) = SHIFT held in STEPS */
-static const char *const SV_NAME[NSV] = {"TRACKS", "STEPS", "STEP+", "TRACK", "PATTERNS"};
+enum { SV_TRACKS, SV_STEPS, SV_MORE, SV_TRACK, SV_SLOTS, SV_BEAT, NSV };   /* (0.44) BEAT: a DRUMS track's beat creator – SEQ again from STEPS */   /* STEP+ (SV_MORE) = SHIFT held in STEPS */
+static const char *const SV_NAME[NSV] = {"TRACKS", "STEPS", "STEP+", "TRACK", "PATTERNS", "BEAT"};
 #define SV_ENTRY(v) ((v) == SV_STEPS || (v) == SV_MORE)
 static const char *const RQ_NAME[NRQ] = {"OFF", "1/32", "1/16", "1/8", "1/4"};
 static const uint8_t RQ_PER_QUARTER[NRQ] = {0, 8, 4, 2, 1};
@@ -785,6 +785,76 @@ static void pat_copy(uint32_t n)                /* this pattern into slot n (a u
     au_pat_copied(set.pat, n);                  /* (3.8: and its audio – the takes shared until one records) */
     msg[0] = 0; scat(msg, "COPIED TO "); fmt_u(msg + slen(msg), n + 1u); say(msg);
 }
+/* ---- (0.47, Sven 13.12.2026: "wie kann man Pattern löschen und verschieben? das wäre noch sehr wichtig") PATTERNS: MOVE the chosen
+ * slot a place left / right (it changes places with its neighbour: steps, sounds, mixer, audio tracks, name) and CLEAR it
+ * (SHIFT + knob 4, twice). Both only while stopped: playing, the audio owns the pattern. A take's WAV is never deleted. */
+static uint32_t clear_arm, clear_arm_t;
+static void au_slot_empty(uint32_t n);          /* (o3_audio.h) slot n's audio tracks: none, nothing to save */
+static void au_slot_swap(uint32_t a, uint32_t b, int ua, int ub);   /*   a's and b's change places; u*: that slot is in use after it */
+static int pat_edit_ok(void)
+{
+    if (ctl_seq_run) { say("STOP FIRST"); return 0; }
+    return !(ctl_pat_swap || pat_queue || ui_pat_swapped != swap_seen);
+}
+static void pat_slot_empty(uint32_t n)          /* slot n as never used: its files gone, nothing left to save */
+{
+    n %= NPAT;
+    pat_factory(n, &pats[n]); psnd[n].magic = 0; au_slot_empty(n); memset(set.pat_nm[n], 0, sizeof set.pat_nm[n]);
+    pat_used &= ~(1ull << n); pats_dirty &= ~(1ull << n); snd_dirty &= ~(1ull << n);
+    vibe_store_delete(PB_FILE_N(n)); vibe_store_delete(PS_FILE_N(n)); vibe_store_delete(pat_fname("paud", n));
+    set_touch();
+}
+static void pat_hold(void) { run_store(&pat, run_will()); pats[set.pat] = pat; snd_capture(set.pat); }   /* what is live into its slot (as pat_switch leaves one) */
+static void pat_take(void)                      /* slot set.pat's contents live (as pat_switch arrives) */
+{
+    patch_t nx[NTRK];
+    uint32_t n = set.pat % NPAT, w = run_will();
+    ctl_panic = 1;
+    snd_target(n, nx);
+    for (uint32_t t = 0; t < NTRK; t++) live_p[t] = nx[t];
+    pat = pats[n]; snd_meta(n);
+    for (uint32_t t = 0; t < NTRK; t++) {
+        uint32_t m = pat.trk[t].mute, want = m == 1u ? 1u : m == 2u ? 0u : w >> t & 1u;
+        if (want != (w >> t & 1u)) ctl_trk_req ^= 1u << t;
+    }
+    au_pattern();
+    undo_n = redo_n = 0; memset(seq_cur, 0, sizeof seq_cur); memset(seq_pg, 0, sizeof seq_pg); pat_edited = 0; set_touch();
+}
+static void pat_move(int dir)                   /* the chosen slot changes places with its neighbour; the selection goes along */
+{
+    static pattern_t tp; static psnd_t ts; static char msg[24];
+    char nm[sizeof set.pat_nm[0]];
+    uint32_t a = slot_sel % NPAT, b, ua, ub;
+    if ((dir < 0 && !a) || (dir > 0 && a >= NPAT - 1u)) return;
+    if (!pat_edit_ok()) return;
+    b = (uint32_t)((int32_t)a + (dir > 0 ? 1 : -1));
+    pat_hold();
+    ua = (uint32_t)(pat_used >> a & 1u) | (a == set.pat); ub = (uint32_t)(pat_used >> b & 1u) | (b == set.pat);   /* (the one open counts as used: it is held now) */
+    tp = pats[a]; pats[a] = pats[b]; pats[b] = tp;
+    ts = psnd[a]; psnd[a] = psnd[b]; psnd[b] = ts;
+    au_slot_swap(a, b, (int)ub, (int)ua);
+    memcpy(nm, set.pat_nm[a], sizeof nm); memcpy(set.pat_nm[a], set.pat_nm[b], sizeof nm); memcpy(set.pat_nm[b], nm, sizeof nm);
+    if (set.pat == a) set.pat = (uint8_t)b; else if (set.pat == b) set.pat = (uint8_t)a;   /* (what is live stays live: only its number changes) */
+    if (ub) { pat_used |= 1ull << a; pats_dirty |= 1ull << a; if (psnd[a].magic == PSN2_MAGIC) snd_dirty |= 1ull << a; } else pat_slot_empty(a);
+    if (ua) { pat_used |= 1ull << b; pats_dirty |= 1ull << b; if (psnd[b].magic == PSN2_MAGIC) snd_dirty |= 1ull << b; } else pat_slot_empty(b);
+    slot_sel = b; copy_arm = clear_arm = 0; store_t = o3_ms; set_touch();
+    msg[0] = 0; scat(msg, "MOVED TO "); fmt_u(msg + slen(msg), b + 1u); say(msg);
+}
+static void pat_clear(void)                     /* the chosen slot empty (asked twice) */
+{
+    static char msg[24];
+    uint32_t n = slot_sel % NPAT;
+    if (!pat_edit_ok()) return;
+    if (clear_arm != n + 1u || o3_ms - clear_arm_t > 3000u) {
+        clear_arm = n + 1u; clear_arm_t = o3_ms;
+        msg[0] = 0; scat(msg, "AGAIN: CLEAR "); fmt_u(msg + slen(msg), n + 1u); say(msg);
+        return;
+    }
+    clear_arm = 0;
+    pat_slot_empty(n);
+    if (n == set.pat) pat_take();               /* (the one open: empty at once, its sounds stay as they are) */
+    msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), n + 1u); scat(msg, " CLEARED"); say(msg);
+}
 static void seq_clear_cursor(void)              /* EDIT in STEPS: the cursor's step empty, the cursor on */
 {
     uint32_t t = sel, len = pat.trk[t].len;
@@ -1001,6 +1071,7 @@ static void rec_press(int down, int shift_held)
     }
 }
 
+#include "bm_beat.h"                            /* (0.44) the BEAT view */
 /* ---- the views' knobs (2.0's seq_view_knob / seq_view_turn) */
 static void fmt_note(char *s, uint32_t n)
 {
@@ -1012,10 +1083,11 @@ static void seq_knobs(knob_t *k)
 {
     static const char *const L[NSV][4] = {{"CUTOFF", "LEVEL", "LENGTH", "QUANT"}, {"STEP", "NOTE", "GATE", "VELO"},
                                           {"STEP", "RATCHET", "CHANCE", "ON/OFF"}, {"LENGTH", "DIV", "SWING", "TRANSP"},
-                                          {"SLOT", "", "GO", "COPY"}};
+                                          {"SLOT", "MOVE", "GO", "COPY"}, {"STYLE", "VARI", "MIX", "BARS"}};
     uint32_t t = sel, len = pat.trk[t].len, n;
     seqtrk_t *tk = &pat.trk[t];
     const step_t *st = seq_step(t, len ? seq_cur[t] % len : 0u);
+    if (seq_view == SV_BEAT) { beat_knobs(k); return; }   /* (0.44) */
     if (au_knobs(k)) return;                    /* (3.7: TRACK+, an audio track) */
     for (uint32_t i = 0; i < 4u; i++) {
         char *v = k[i].value;
@@ -1025,6 +1097,8 @@ static void seq_knobs(knob_t *k)
         if (!k[i].label) continue;
         if (seq_view == SV_SLOTS) {
             if (i == 0) { fmt_u(v, slot_sel + 1u); k[i].v = slot_sel / (float)(NPAT - 1); }
+            else if (i == 1u) scat(v, ctl_seq_run ? "STOPPED" : "TURN");   /* (0.47) */
+            else if (i == 3u && seq_shift) { k[i].label = "CLEAR"; scat(v, ctl_seq_run ? "STOPPED" : clear_arm == slot_sel + 1u && o3_ms - clear_arm_t <= 3000u ? "AGAIN" : "TURN"); }
             else if (i == 2u) scat(v, slot_sel == set.pat ? "HERE" : "TURN");
             else scat(v, copy_arm == slot_sel + 1u && o3_ms - copy_arm_t <= 3000u ? "AGAIN" : "TURN");
             continue;
@@ -1058,6 +1132,10 @@ static void seq_knobs(knob_t *k)
             continue;
         }
         if (!len) { if (i == 0) { k[i].label = "LENGTH"; scat(v, "OFF"); } else k[i].label = 0; continue; }
+        if (i == 0 && SV_EFF == SV_MORE && drum_grid()) {   /* (0.45, Sven: "die Lautstärke der Instrumente setzen") SHIFT in the grid: the chosen row's drum, its level in the kit */
+            uint32_t p = P_DL_KICK + drum_row[t] % NDRUM;
+            k[i].label = drum_lvl_label(p); fmt_u(v, live_p[t].v[p]); k[i].v = live_p[t].v[p] / 127.0f; continue;
+        }
         if (i == 0) { fmt_u(v, seq_cur[t] % len + 1u); scat(v, "/"); fmt_u(v + slen(v), len); k[i].v = (seq_cur[t] % len) / (float)(len > 1 ? len - 1 : 1); continue; }
         if (SV_EFF == SV_STEPS && drum_grid()) {   /* (BOOM 0.5) the grid: STEP · DRUM · VELO · ROLL of the row's drum on the step (a held pad's, else the cursor's) */
             static const char *const DL[4] = {"STEP", "DRUM", "VELO", "ROLL"};
@@ -1089,10 +1167,19 @@ static void seq_turn(uint32_t knob, int32_t e)
     seqtrk_t *tk = &pat.trk[t];
     int32_t sg = e > 0 ? 1 : -1;
     step_t *st;
+    if (seq_view == SV_BEAT) { beat_turn(knob, e); return; }   /* (0.44) */
+    if (SV_EFF == SV_MORE && drum_grid() && knob == 0 && len) {   /* (0.45) SHIFT + knob 1 in the grid: the row's drum louder / softer */
+        uint32_t p = P_DL_KICK + drum_row[t] % NDRUM;
+        live_p[t].v[p] = (uint8_t)clampi((int32_t)live_p[t].v[p] + e * 2, 0, 127); trk_edited[t] = 1; set_touch();
+        if (!ctl_seq_run) drum_hear(t, drum_row[t] % NDRUM, 100);
+        return;
+    }
     if (au_turn(knob, e)) return;               /* (3.7: TRACK+, an audio track) */
     if (seq_view == SV_SLOTS) {
         if (knob == 0) slot_sel = (uint32_t)clampi((int32_t)slot_sel + (e > 1 || e < -1 ? sg * 8 : sg), 0, NPAT - 1);   /* (a fast turn: a page of 8) */
+        else if (knob == 1u) pat_move(sg);      /* (0.47) */
         else if (knob == 2u && e > 0) pat_go(slot_sel);
+        else if (knob == 3u && seq_shift) { if (e > 0) pat_clear(); }   /* (0.47) */
         else if (knob == 3u && e > 0) pat_copy(slot_sel);
         return;
     }

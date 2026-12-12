@@ -133,6 +133,10 @@ static int32_t tun16[128];                      /* (0.42, OberVave 3.10) TUNING:
 #include "dx7_core.h"
 #include "bm_realkit.h"
 #include "bm_hiphop.h"   /* (0.27) */
+#include "bm_jazzkit.h"
+#include "bm_crate.h"                        /* (0.46) CRATE's sources */   /* (0.44) */
+static const uint32_t *kit_len(uint32_t src) { return src == 3u ? JK_LEN : src == 2u ? HK_LEN : RK_LEN; }
+static const int16_t *kit_smp(uint32_t src, uint32_t d) { return src == 3u ? JK_DATA + JK_AT[d] : src == 2u ? HK_DATA + HK_AT[d] : RK_DATA + RK_AT[d]; }
 /* (0.19) SAMPLER: the slices of each sampler track (main loop: bm_sampler.h writes them, sm_n last), the take they cut */
 static volatile uint32_t sm_at[8][17], sm_n[8];
 static uint32_t sm_cur[8];                      /* (main loop) each sampler's chosen cut (the CHOP page, the last slice played) */
@@ -190,6 +194,7 @@ typedef struct {
     uint32_t type;
     ov_part_t ov;                               /* SYNTH's */
     float ep_trem;                              /* (0.31) E-PIANO: the tremolo's phase (turns) */
+    float cr_wow, cr_flut;                      /* (0.46) CRATE: the record's wow and flutter (turns) – one for all the track's notes */
 } part_t;
 static part_t pt[NPART] = {{&live_p[0], 0, 0, 0, 0, 60}, {&live_p[1], 0, 0, 0, 0, 60}, {&live_p[2], 0, 0, 0, 0, 60}, {&live_p[3], 0, 0, 0, 0, 60},
                            {&live_p[4], 0, 0, 0, 0, 60}, {&live_p[5], 0, 0, 0, 0, 60}, {&live_p[6], 0, 0, 0, 0, 60}, {&live_p[7], 0, 0, 0, 0, 60}};
@@ -225,6 +230,8 @@ typedef struct {
     int32_t gp_y1[2][GP_NCH], gp_y2[2][GP_NCH]; uint32_t gp_dn; float gp_ring[GP_NCH][8]; float gp_last[2], gp_dk[2];   /*   their decoders (level, channel: the last two values), samples decoded, the last 8 mixed per channel */
     float cv_y1[NCVP], cv_y2[NCVP], cv_c[NCVP], cv_r2[NCVP], cv_r[NCVP], cv_g[NCVP], cv_mul[NCVP];   /* (0.41) CLAV: each partial's two last values, */
     float cv_env, cv_clk, cv_pitch; uint8_t cv_n, cv_rel, cv_pad[2];   /*   its coefficients, decay, pickup weight, ratio; the wah's envelope, the click */
+    uint32_t cr_at[5], cr_len[5], cr_lp[5], cr_i[5]; float cr_f[5], cr_r[5];   /* (0.46) CRATE: the chord's (up to five) takes: where in CR_DATA, length, loop, the place, its speed */
+    float cr_key, cr_norm, cr_ck; uint8_t cr_n, cr_live, cr_pad[2];   /*   the key the take was made at, 1 / sqrt(notes), a crackle dying away; how many, which still play */
 } voice_t;
 static voice_t vc[NV];
 #if defined(GP_VBITS) && GP_VBITS
@@ -341,6 +348,37 @@ static void cv_start(voice_t *v, const uint8_t *pv, uint32_t note, uint32_t vel)
     v->hp = 0.0f; v->ck1 = v->ck2 = -1; v->dc_x = v->dc_y = 0.0f;
     memset(&v->f1, 0, sizeof v->f1);
 }
+/* ---- (0.46) CRATE */
+_Static_assert(CR_NSRC == NCRSRC, "bm_crate.h's sources and CR_SRC_NAME");
+static uint32_t cr_zone(uint32_t src, int32_t key)   /* the source's recording nearest to a key */
+{
+    uint32_t z, best = CR_Z0[src], bd = 999u;
+    for (z = CR_Z0[src]; z < CR_Z0[src + 1u]; z++) { int32_t d = (int32_t)CR_KEY[z] - key; uint32_t a = (uint32_t)(d < 0 ? -d : d); if (a < bd) { bd = a; best = z; } }
+    return best;
+}
+static void cr_start(voice_t *v, const uint8_t *pv, uint32_t note, uint32_t vel)   /* a key: its chord's takes from their start */
+{
+    uint32_t src = cr_src(pv[P_CR_SRC]), ch = CR_IX(pv[P_CR_CHORD], NCRCH), vg = CR_IX(pv[P_CR_VOICING], NCRVC), at = CR_AT_KEY[CR_IX(pv[P_CR_AT], NCRAT)];
+    uint32_t n = 0, k, st = (uint32_t)pv[P_CR_START] * (CR_SR / 4u) / 127u;
+    int32_t iv[5], base = (int32_t)(at ? at : note);
+    float vc = (float)vel / 127.0f;
+    for (k = 0; k < 5u && CR_CH[ch][k] != 255u; k++) iv[n++] = CR_CH[ch][k];
+    if (vg == 1u && n >= 3u) iv[n - 2u] -= 12;                 /* OPEN: the second from the top an octave down */
+    if (vg == 2u && n >= 3u) { iv[0] -= 12; iv[1] += 12; }     /* WIDE: the root down, the third up */
+    for (k = 0; k < n; k++) {
+        int32_t tone = base + iv[k];
+        uint32_t z = cr_zone(src, tone), s = st;
+        if (s > CR_LEN[z] / 2u) s = CR_LEN[z] / 2u;
+        v->cr_at[k] = CR_AT[z]; v->cr_len[k] = CR_LEN[z]; v->cr_lp[k] = CR_LOOP[z];
+        v->cr_r[k] = vd_exp2((float)(tone - (int32_t)CR_KEY[z]) * (1.0f / 12.0f));
+        v->cr_i[k] = s; v->cr_f[k] = 0.0f;
+    }
+    v->cr_n = (uint8_t)n; v->cr_live = (uint8_t)((1u << n) - 1u); v->cr_key = (float)base; v->cr_ck = 0.0f;
+    v->cr_norm = n > 3u ? 0.5f : n > 1u ? 0.62f : 1.0f;        /* (a chord about as loud as a note) */
+    v->gp_lvl = vd_exp2(-(float)pv[P_CR_VELO] / 127.0f * 3.0f * (1.0f - vc));   /* TOUCH 127: 18 dB from the softest to the hardest */
+    v->openv[0] = 1.0f; v->ck1 = v->ck2 = -1;
+    memset(&v->f1, 0, sizeof v->f1); memset(&v->f2, 0, sizeof v->f2);
+}
 static void voice_start(voice_t *v, uint32_t part, uint32_t note, uint32_t vel, int32_t pan, int retrig)
 {
     const uint8_t *pv = pt[part].p->v;
@@ -401,6 +439,7 @@ static void voice_start(voice_t *v, uint32_t part, uint32_t note, uint32_t vel, 
             memset(v->gp_y1, 0, sizeof v->gp_y1); memset(v->gp_y2, 0, sizeof v->gp_y2); memset(v->gp_ring, 0, sizeof v->gp_ring); v->gp_dn = 0; v->ep_top = 0.0f;
         }
         if (v->type == T_CV) cv_start(v, pv, note, vel);   /* (0.41) CLAV: the string struck */
+        if (v->type == T_CR) cr_start(v, pv, note, vel);   /* (0.46) CRATE: the chord's takes */
         if (v->type == T_WT) {                  /* (0.41) WAVETABLE: the position's envelope from its start, the oscillators apart */
             v->openv[0] = 0.0f; v->opst[0] = E_ATT; v->ph[0] = 0.0f; v->ph[1] = 0.37f; v->ph[2] = 0.0f;
             v->opl0[0] = v->opl1[0] = (float)pv[P_WT_POS] / 127.0f;
@@ -813,7 +852,7 @@ static void ov_voice_block(voice_t *vv, uint32_t card, float lfo_f);
 static void ov_voice_render(voice_t *vv, int32_t *out);
 /* (BOOM 0.10, Sven: more headroom) each kind's trim: measured over all 176 sounds, a kit's hit stood at 2.4 x full scale,
  * an FM chord at 1.5, a DX chord at 1.0-2.0, the 808 and the strings at 0.6 – now they sit around the same level */
-static const float KIND_TRIM[NTYPE] = {0.6f, 1.0f, 0.7f, 1.0f, 0.75f, 1.0f, 0.9f, 0.0f, 1.0f, 0.3f, 2.4f, 0.5f};   /* (0.41 PIANO, CLAV: measured, as loud as the others) */   /* (0.41 WAVETABLE: measured, a note as loud as the others') */
+static const float KIND_TRIM[NTYPE] = {0.6f, 1.0f, 0.7f, 1.0f, 0.75f, 1.0f, 0.9f, 0.0f, 1.0f, 0.3f, 2.4f, 0.5f, 0.6f};   /* (0.46 CRATE: measured against E-PIANO) */   /* (0.41 PIANO, CLAV: measured, as loud as the others) */   /* (0.41 WAVETABLE: measured, a note as loud as the others') */
 static void block_globals(part_t *g)
 {
     const uint8_t *pv = g->p->v;
@@ -826,6 +865,10 @@ static void block_globals(part_t *g)
     d = (float)pv[P_VOLUME] / 100.0f; g->gain = d * d * KIND_TRIM[g->type];
     if (g->type == T_DX && pv[P_DX_GAIN]) g->gain *= 1.0f + (float)pv[P_DX_GAIN] * (3.0f / 127.0f);   /* (0.41) a converted MEL sound's extra level */
     if (g->type == T_SYNTH) ov_block_globals(g);
+    if (g->type == T_CR) {                      /* (0.46) the record: 33 turns a minute, the flutter on top */
+        g->cr_wow += 0.555f * (float)CTL * inv_fs; if (g->cr_wow >= 1.0f) g->cr_wow -= 1.0f;
+        g->cr_flut += 6.3f * (float)CTL * inv_fs; if (g->cr_flut >= 1.0f) g->cr_flut -= 1.0f;
+    }
     if (g->type == T_EP) {                      /* (0.31) the tremolo: 1.5 .. 9 Hz */
         g->ep_trem += 1.5f * vd_exp2((float)pv[P_EP_RATE] * (2.6f / 127.0f)) * (float)CTL * inv_fs;
         if (g->ep_trem >= 1.0f) g->ep_trem -= 1.0f;
@@ -908,7 +951,7 @@ static void voice_block(voice_t *v, uint32_t card)
             v->inc1[0] = (float)RK_SR * inv_fs * vd_exp2(((float)pv[AT[d]] - 64.0f) * (1.0f / 64.0f));
             if (v->kill) v->aenv *= 0.5f;
             else if (dv < 120u) v->aenv -= v->aenv * kblock(30.0f * vd_pow(80.0f, (float)dv / 120.0f));   /* 30 ms .. 2.4 s */
-            if (v->sp_i + 2u >= (pv[P_KIT_SRC] == 2u ? HK_LEN : RK_LEN)[d] || v->aenv < 0.0005f) { v->aenv = 0.0f; v->ast = E_IDLE; }
+            if (v->sp_i + 2u >= kit_len(pv[P_KIT_SRC])[d] || v->aenv < 0.0005f) { v->aenv = 0.0f; v->ast = E_IDLE; }
             v->sp_k = 0.12f + 0.88f * vel * vel;   /* a soft hit is duller, as on a real drum */
             svf_key(v, 2, cut_hz((float)pv[P_CUTOFF] + 8.0f), 0.5f + (float)pv[P_RESO] / 127.0f * 6.0f);
             a = v->aenv * velg * lvl * g->gain * AG[d] * 1.5f;
@@ -991,6 +1034,33 @@ static void voice_block(voice_t *v, uint32_t card)
         svf_key(v, 2, cut_hz(cut), 0.5f + (float)pv[P_RESO] / 127.0f * 9.0f);
         v->amp0 = v->amp1;
         a = v->aenv * v->openv[0] * v->gp_lvl * g->gain;
+        a *= 1.0f - (1.0f - lfo) * 0.5f * g->lfo_ad;
+        v->amp1 = a;
+        ui_vlevel[card] = (int32_t)(a * 32767.0f); ui_vnote[card] = v->note;
+        return;
+    }
+    if (v->type == T_CR) {                      /* (0.46) CRATE: the take's speed (the key against the one it was made at, the record's wobble),
+                                                 * DECAY, the sampler's output filter by DUST, the sound's filter */
+        const float wob = (float)pv[P_CR_WOBBLE] / 127.0f, dust = (float)pv[P_CR_DUST] / 127.0f;
+        float p, cut;
+        if (v->pitch != v->target) {
+            float gk = pv[P_GLIDE] ? GK[pv[P_GLIDE]] : 1.0f, diff = v->target - v->pitch;
+            v->pitch += diff * gk; if (diff > -0.002f && diff < 0.002f) v->pitch = v->target;
+        }
+        p = v->pitch + g->bend + (float)ctl_tune8 * (1.0f / 256.0f) + lfo * g->lfo_pd + wob * wob * (0.45f * sinf_t(g->cr_wow) + 0.09f * sinf_t(g->cr_flut));
+        v->inc1[0] = vd_exp2((p - v->cr_key) * (1.0f / 12.0f)) * (float)CR_SR * inv_fs;   /* (cr_key: the key played, or SAMPLED's) */
+        if (pv[P_CR_DECAY] < 127u) {
+            float tau = 0.08f * vd_pow(60.0f, (float)pv[P_CR_DECAY] / 127.0f);
+            v->openv[0] *= vd_exp2(-(float)CTL * inv_fs / tau * 1.4427f);
+        }
+        adsr_tick(&v->aenv, &v->ast, pv[P_AA], 0u, 1.0f, pv[P_AR], v->gate, v->kill);
+        adsr_tick(&v->fenv, &v->fst, pv[P_FA], pv[P_FD], (float)pv[P_FS] / 127.0f, pv[P_FR], v->gate, v->kill);
+        if (!v->cr_live || v->openv[0] < 0.0003f) { v->aenv = 0.0f; v->ast = E_IDLE; }
+        { float hz = 0.6f * (float)CR_SR * vd_exp2(-2.2f * dust); svf_key(v, 1, hz > 15000.0f ? 15000.0f : hz, 0.7f); }
+        cut = (float)pv[P_CUTOFF] + 8.0f + v->fenv * ((float)pv[P_FENV_AMT] - 64.0f) * 1.5f + lfo * g->lfo_fd + ((float)v->note - 60.0f) * 0.3f;
+        svf_key(v, 2, cut_hz(cut), 0.5f + (float)pv[P_RESO] / 127.0f * 9.0f);
+        v->amp0 = v->amp1;
+        a = v->aenv * v->openv[0] * v->gp_lvl * v->cr_norm * g->gain;
         a *= 1.0f - (1.0f - lfo) * 0.5f * g->lfo_ad;
         v->amp1 = a;
         ui_vlevel[card] = (int32_t)(a * 32767.0f); ui_vnote[card] = v->note;
@@ -1339,8 +1409,8 @@ static void voice_render(voice_t *v, int32_t *out)
     }
     for (uint32_t i = 0; i < 6u; i++) { inc[i] = v->inc0[i]; dinc[i] = (v->inc1[i] - v->inc0[i]) * (1.0f / (float)CTL); }
     if (v->type == T_DRUMS && pv[P_KIT_SRC]) {  /* (0.13) an acoustic drum: its sample, read between two points */
-        uint32_t d = v->drum % NDRUM, hh = pv[P_KIT_SRC] == 2u, len = hh ? HK_LEN[d] : RK_LEN[d];   /* (0.27: HIP HOP's own table) */
-        const int16_t *s = hh ? HK_DATA + HK_AT[d] : RK_DATA + RK_AT[d];
+        uint32_t d = v->drum % NDRUM, len = kit_len(pv[P_KIT_SRC])[d];   /* (0.27: HIP HOP's own table, 0.44: JAZZ's) */
+        const int16_t *s = kit_smp(pv[P_KIT_SRC], d);
         float k = v->sp_k;
         for (uint32_t i = 0; i < CTL; i++) {
             float y = 0.0f;
@@ -1475,6 +1545,43 @@ static void voice_render(voice_t *v, int32_t *out)
                 v->gp_dk[0] *= dk_k; v->gp_dk[1] *= dk_k;
             }
             amp += da;
+        }
+        return;
+    }
+    if (v->type == T_CR) {                      /* (0.46) CRATE: the chord's takes summed; DUST = an old sampler's converters – every
+                                                 * few samples one is taken and held (no smoothing: it rings and folds), rounded
+                                                 * to a few bits, then its output filter; VINYL: hiss and crackle in the take */
+        const float dust = (float)pv[P_CR_DUST] / 127.0f, vin = (float)pv[P_CR_VINYL] / 127.0f;
+        const int old = dust > 0.004f;
+        const float q = vd_exp2(-2.2f * dust), iq = 1.0f / q, lv = vd_exp2(13.0f - 7.0f * dust), ilv = 1.0f / lv;   /* 32 .. 7 kHz, 14 .. 7 bit */
+        const float hiss = vin * vin * 0.010f, ckp = vin * vin * 14.0f * inv_fs;
+        const uint32_t n = v->cr_n;
+        for (uint32_t i = 0; i < CTL; i++) {
+            float y = 0.0f;
+            for (uint32_t k = 0; k < n; k++) {
+                if (!(v->cr_live >> k & 1u)) continue;
+                const int16_t *s = CR_DATA + v->cr_at[k];
+                uint32_t j = v->cr_i[k], len = v->cr_len[k], lp = v->cr_lp[k], adv;
+                float f = v->cr_f[k];
+                if (old) { uint32_t h = (uint32_t)((float)(uint32_t)((float)j * q) * iq); y += (float)s[h < len ? h : len - 1u]; }
+                else { uint32_t j1 = j + 1u; if (j1 >= len) j1 = lp < len ? lp : j; y += (float)s[j] + (float)(s[j1] - s[j]) * f; }
+                f += inc[0] * v->cr_r[k];
+                adv = (uint32_t)f; f -= (float)adv; j += adv;
+                if (j >= len) { if (lp + 8u < len) j = lp + (j - len) % (len - lp); else { v->cr_live &= (uint8_t)~(1u << k); j = len - 1u; } }
+                v->cr_i[k] = j; v->cr_f[k] = f;
+            }
+            inc[0] += dinc[0];
+            y *= 1.0f / 32768.0f;
+            if (old) { y = (float)(int32_t)(y * lv + (y < 0.0f ? -0.5f : 0.5f)) * ilv; y = vd_svf_tick(&v->f1, &v->c1, y).lp; }
+            if (vin > 0.0f) {
+                y += noise_f(&v->noise) * hiss;
+                if ((float)(xorshift(&v->noise) >> 8) * (1.0f / 16777216.0f) < ckp) v->cr_ck = noise_f(&v->noise) * 0.30f * vin;
+                y += v->cr_ck; v->cr_ck *= 0.72f;
+            }
+            if (filt) y = vd_svf_tick(&v->f2, &v->c2, y).lp;
+            y *= amp; amp += da;
+            out[2u * i] += (int32_t)(y * gl * 32767.0f);
+            out[2u * i + 1u] += (int32_t)(y * gr * 32767.0f);
         }
         return;
     }

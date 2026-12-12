@@ -116,18 +116,53 @@ _Static_assert(NPARAM + PATCH_NAME <= PATCH_BYTES, "the patch outgrew PATCH_BYTE
 /* (0.41) a DX sound's extra gain (MEL's sounds as DX voices are quieter than MEL was): STRINGS' 16' byte, 0 in every DX
  * sound saved so far – 0 = as before, 127 = x4 */
 #define P_DX_GAIN P_ST_16
+/* (0.46, Sven 12.12.2026: "ein neues Instrument erfinden … Boom-Bap-Sounds, jazzy angesoundete Sample-Synth-Sounds") CRATE: a
+ * sound as lifted off a record – a SOURCE (recordings, bm_crate.h), a CHORD one key plays, taken once at a key and moved
+ * over the keys by its speed (SAMPLED) as an old sampler does, through that sampler's converters (DUST), with the record's
+ * noise (VINYL) and its uneven turning (WOBBLE). Its knobs on the synth drums' bytes (a crate never plays a kit); SOURCE,
+ * CHORD, VOICING and SAMPLED are a few values over the byte's 0..127 (CR_IX / CR_V). */
+#define P_CR_SRC P_K_TUNE                       /* which source (CR_SRC_NAME) */
+#define P_CR_CHORD P_K_PUNCH                    /* what a key plays: a note .. a 13th (CR_CH) */
+#define P_CR_DUST P_K_DECAY                     /* the converters: 0 = clean .. 127 = 7 bit at 7 kHz */
+#define P_CR_WOBBLE P_K_DRIVE                   /* the record turns unevenly: wow and flutter */
+#define P_CR_AT P_S_TUNE                        /* SAMPLED: EACH KEY (its nearest recording) · AT a key (one take, sped up and slowed down) */
+#define P_CR_VINYL P_S_TONE                     /* hiss and crackle, in the take */
+#define P_CR_DECAY P_S_DECAY                    /* how long a note rings (127 = as recorded / as held) */
+#define P_CR_START P_S_SNAP                     /* the take starts later: the attack chopped off (0..250 ms) */
+#define P_CR_VELO P_C_SPREAD                    /* how much the touch matters */
+#define P_CR_VOICING P_C_TONE                   /* the chord CLOSE · OPEN (its second from the top an octave down) · WIDE */
+#define NCRSRC 10u                              /* (0.47: + BASS HARD, BASS BOW) */
+#define NCRCH 16u
+#define NCRAT 6u
+#define NCRVC 3u
+#define CR_IX(v, n) ((uint32_t)(v) * (n) / 128u)        /* the byte -> which of n */
+#define CR_V(i, n) (((i) * 128u + 64u) / (n))           /* which of n -> the byte (its middle) */
+static const char *const CR_SRC_NAME[NCRSRC] = {"E-PIANO", "VIBES", "PIANO", "BASS", "TRUMPET", "FLUTE", "TROMBONE", "HARP", "BASS HARD", "BASS BOW"};
+/* (0.47, Sven 12.12.: "fehlen noch ein, zwei Double Basses") more than the first eight sources: a sound saved by 0.46 keeps its
+ * source – the byte is 16 parts; the first eight sit in the odd ones (as 0.46 wrote them), the later ones in the even ones */
+static uint32_t cr_src(uint32_t v) { uint32_t b = (v & 127u) >> 3, s = b & 1u ? b >> 1 : 8u + (b >> 1); return s < NCRSRC ? s : 0u; }
+#define CR_SV(s) ((s) < 8u ? (s) * 16u + 8u : ((s) - 8u) * 16u + 4u)
+static const uint8_t CR_SRC_ORDER[NCRSRC] = {0, 1, 2, 3, 8, 9, 4, 5, 6, 7};   /* as the knob walks them: the basses together */
+static const char *const CR_CH_NAME[NCRCH] = {"NOTE", "OCTAVE", "FIFTH", "MINOR", "MAJOR", "MIN 7", "MAJ 7", "DOM 7", "MIN 9", "MAJ 9", "DOM 9", "MIN 11", "13", "6/9", "MIN 6", "7 SUS"};
+static const uint8_t CR_CH[NCRCH][5] = {{0, 255, 255, 255, 255}, {0, 12, 255, 255, 255}, {0, 7, 255, 255, 255}, {0, 3, 7, 255, 255}, {0, 4, 7, 255, 255},
+    {0, 3, 7, 10, 255}, {0, 4, 7, 11, 255}, {0, 4, 7, 10, 255}, {0, 3, 7, 10, 14}, {0, 4, 7, 11, 14}, {0, 4, 7, 10, 14}, {0, 3, 10, 14, 17},
+    {0, 4, 10, 14, 21}, {0, 4, 7, 9, 14}, {0, 3, 7, 9, 255}, {0, 5, 10, 14, 255}};   /* semitones over the key, 255: no more */
+static const char *const CR_AT_NAME[NCRAT] = {"EACH KEY", "AT C2", "AT G2", "AT C3", "AT G3", "AT C4"};
+static const uint8_t CR_AT_KEY[NCRAT] = {0, 36, 43, 48, 55, 60};
+static const char *const CR_VC_NAME[NCRVC] = {"CLOSE", "OPEN", "WIDE"};
+static uint32_t cr_steps(uint32_t p) { return p == P_CR_SRC ? NCRSRC : p == P_CR_CHORD ? NCRCH : p == P_CR_AT ? NCRAT : p == P_CR_VOICING ? NCRVC : 0u; }   /* a knob of a few values: how many */
 #define NPROG_OLD 217u                              /* (0.6: 129-160 DX · 0.9: 161-176 STRINGS · 0.19: 177-184 SAMPLER · 0.30: 185-192 MIDI · 0.31: 193-200 E-PIANO · 0.41: 201-208 WAVETABLE · 209 PIANO · 210-217 E-PIANO's CLAVs) */
 #define NPROG_06 128u                              /* 1-16 kits (DRUMS), 17-32 BASS, 33-64 MEL, 65-128 SYNTH (OberVave's 64); the user's saves over them */
-enum { T_DRUMS, T_BASS, T_MEL, T_SYNTH, T_DX, T_STR, T_SMP, T_MIDI, T_EP, T_WT, T_GP, T_CV, NTYPE };   /* (append only: P_TYPE is saved) */
-static const char *const TYPE_NAME[NTYPE] = {"DRUMS", "BASS", "MEL", "OBERVAVE", "DX", "STRINGS", "SAMPLER", "MIDI", "E-PIANO", "WAVETABLE", "PIANO", "CLAV"};
+enum { T_DRUMS, T_BASS, T_MEL, T_SYNTH, T_DX, T_STR, T_SMP, T_MIDI, T_EP, T_WT, T_GP, T_CV, T_CR, NTYPE };   /* (append only: P_TYPE is saved) */
+static const char *const TYPE_NAME[NTYPE] = {"DRUMS", "BASS", "MEL", "OBERVAVE", "DX", "STRINGS", "SAMPLER", "MIDI", "E-PIANO", "WAVETABLE", "PIANO", "CLAV", "CRATE"};
 /* (0.41, Sven 21.11.: MEL and DX "zusammenlegen") the kinds TYPE offers, in its order – MEL is not among them any more: its
  * sounds are a bank of DX voices now (slots 33-48), an older project's MEL track still plays as it did */
 #if __has_include("bm_grand_private.h")    /* (0.41) the recorded PIANO is private (bm_grand.h): without it TYPE skips PIANO */
 #define BOOM_PIANO 1
-static const uint8_t TYPE_ORDER[] = {T_DRUMS, T_BASS, T_SYNTH, T_DX, T_WT, T_STR, T_GP, T_EP, T_SMP, T_MIDI};
+static const uint8_t TYPE_ORDER[] = {T_DRUMS, T_BASS, T_SYNTH, T_DX, T_WT, T_STR, T_GP, T_EP, T_CR, T_SMP, T_MIDI};
 #else
 #define BOOM_PIANO 0
-static const uint8_t TYPE_ORDER[] = {T_DRUMS, T_BASS, T_SYNTH, T_DX, T_WT, T_STR, T_EP, T_SMP, T_MIDI};
+static const uint8_t TYPE_ORDER[] = {T_DRUMS, T_BASS, T_SYNTH, T_DX, T_WT, T_STR, T_EP, T_CR, T_SMP, T_MIDI};
 #endif
 #define NTYPE_ORDER (sizeof TYPE_ORDER / sizeof TYPE_ORDER[0])
 #define NWT 8u
@@ -151,9 +186,9 @@ static const char *const CV_PU_NAME[NCVPU] = {"NECK", "BRIDGE", "BOTH", "OUT"}; 
  * keep the slot (the kind is the sound's own). The numbers before (one row of 217 for all kinds, PROG_*0 above) are read
  * by prog_from_old. BK_MEL keeps an older project's MEL sounds (MEL is not offered any more). */
 #define NSLOT 128u
-enum { BK_DRUMS, BK_BASS, BK_SYNTH, BK_DX, BK_WT, BK_STR, BK_GP, BK_EP, BK_SMP, BK_MIDI, BK_MEL, NBANK };
-static const uint8_t BANK_TYPE[NBANK] = {T_DRUMS, T_BASS, T_SYNTH, T_DX, T_WT, T_STR, T_GP, T_EP, T_SMP, T_MIDI, T_MEL};
-static const char *const BANK_AB[NBANK] = {"DR", "BS", "OB", "DX", "WT", "ST", "PN", "EP", "SM", "MI", "ME"};   /* (an INIT slot's name: "WT INIT 9") */
+enum { BK_DRUMS, BK_BASS, BK_SYNTH, BK_DX, BK_WT, BK_STR, BK_GP, BK_EP, BK_SMP, BK_MIDI, BK_MEL, BK_CR, NBANK };   /* (0.46: CRATE's bank, appended – a program number is bank * 128 + slot) */
+static const uint8_t BANK_TYPE[NBANK] = {T_DRUMS, T_BASS, T_SYNTH, T_DX, T_WT, T_STR, T_GP, T_EP, T_SMP, T_MIDI, T_MEL, T_CR};
+static const char *const BANK_AB[NBANK] = {"DR", "BS", "OB", "DX", "WT", "ST", "PN", "EP", "SM", "MI", "ME", "CR"};   /* (an INIT slot's name: "WT INIT 9") */
 #define NPROG (NBANK * NSLOT)
 static uint32_t bank_of(uint32_t ty) { for (uint32_t b = 0; b < NBANK; b++) if (BANK_TYPE[b] == ty) return b; return ty == T_CV ? BK_EP : BK_DRUMS; }
 static uint32_t prog_type_dflt(uint32_t n) { return BANK_TYPE[(n / NSLOT) % NBANK]; }   /* a slot's kind: its bank's */
@@ -344,7 +379,7 @@ static const pdef_t PDEF[NPARAM] = {
     [P_ST_8] = {"8'", 127, 100, K_NUM, 0, G_STR},
     [P_ST_4] = {"4'", 127, 70, K_NUM, 0, G_STR},
     [P_ST_ENS] = {"ENSEMBLE", 127, 100, K_NUM, 0, G_STR},
-    [P_KIT_SRC] = {"DRUMS", 2, 0, K_KSRC, 0, G_LEVELS},   /* (0.27: 2 = HIP HOP) */
+    [P_KIT_SRC] = {"DRUMS", 3, 0, K_KSRC, 0, G_LEVELS},   /* (0.27: 2 = HIP HOP, 0.44: 3 = JAZZ) */
     [P_SM_SRC] = {"SOURCE", 8, 0, K_SMTRK, 0, G_SMP},   /* (0.20) OWN: the track's own sample (recorded or loaded on it); A-H: another track's take */
     [P_SM_SLICES] = {"SLICES", 14, 14, K_SMN, 0, G_SMP},   /* (0.21) 2..16 */
     [P_SM_CHOP] = {"MODE", 2, 0, K_SMCHOP, 0, G_SMP},   /* (0.20) PLAY: the whole sample over the keys · CHOP EVEN / HITS: slices */
@@ -378,7 +413,7 @@ static const char *const BDT_NAME[NBDT] = {"SOFT", "HARD", "FOLD"};
 static const char *const DM_NAME[NDM] = {"ANALOG", "DIGITAL", "TAPE"};
 static const char *const RM_NAME[NRM] = {"HALL", "ROOM", "PLATE"};
 static const char *const BGATE_NAME[2] = {"DECAY", "GATE"};
-static const char *const KSRC_NAME[3] = {"SYNTH", "ACOUSTIC", "HIP HOP"};
+static const char *const KSRC_NAME[4] = {"SYNTH", "ACOUSTIC", "HIP HOP", "JAZZ"};
 static const char *const SMTRK_NAME[9] = {"OWN", "TRACK A", "TRACK B", "TRACK C", "TRACK D", "TRACK E", "TRACK F", "TRACK G", "TRACK H"};
 static const char *const SMN_NAME[2] = {"8", "16"};
 static const char *const SMCHOP_NAME[3] = {"KEYS MEL", "KEYS CHOP", "KEYS CHOP"};   /* (0.23: 1 = the cuts, even or by hand · 2 = an older sound's HITS) */
@@ -393,10 +428,16 @@ static const char *const DRUM_NAME[NDRUM] = {"KICK", "SNARE", "CLAP", "CH", "OH"
 /* (0.13) the acoustic kit on the same eight rows and notes: the hats stay where they were (CH chokes OH) */
 static const char *const DRUM_NAME_AC[NDRUM] = {"KICK", "SNARE", "TOM HI", "HAT", "OPEN", "TOM LO", "RIDE", "CRASH"};
 static const char *const DRUM_NAME_HH[NDRUM] = {"KICK", "SNARE", "SNARE 2", "HAT", "OPEN", "RIM", "KICK 2", "CRASH"};   /* (0.27) the HIP HOP kit */
-static const char *const *kit_names(uint32_t src) { return src == 2u ? DRUM_NAME_HH : src ? DRUM_NAME_AC : DRUM_NAME; }
+static const char *const DRUM_NAME_JZ[NDRUM] = {"KICK", "SNARE", "CROSS", "HAT", "OPEN", "TOM", "RIDE", "CRASH"};   /* (0.44) the JAZZ kit: cross stick, the hat by the foot, flat ride, sizzle */
+static const char *const *kit_names(uint32_t src) { return src == 3u ? DRUM_NAME_JZ : src == 2u ? DRUM_NAME_HH : src ? DRUM_NAME_AC : DRUM_NAME; }
 static const char *drum_name(const uint8_t *pv, uint32_t d) { return kit_names(pv[P_KIT_SRC])[d % NDRUM]; }
 static const char *ac_label(uint32_t p, uint32_t src)   /* a kit parameter's name on the acoustic / HIP HOP kit (0: as it is) */
 {
+    if (src == 3u) switch (p) {
+    case P_C_TONE: return "CROSS"; case P_C_DECAY: return "X DECAY"; case P_R_TUNE: return "TOM"; case P_R_DECAY: return "TOM DECAY";
+    case P_DL_CLAP: return "CROSS"; case P_DL_RIM: return "TOM";
+    default: break;
+    }
     if (src == 2u) switch (p) {
     case P_C_TONE: return "SNARE 2"; case P_C_DECAY: return "S2 DECAY"; case P_R_TUNE: return "RIM"; case P_R_DECAY: return "RIM DECAY";
     case P_SN_TONE: return "KICK 2"; case P_SN_DECAY: return "K2 DECAY";
@@ -441,7 +482,7 @@ typedef struct { const char *title; int16_t p[4]; } page_t;
 #define PS_EPMODEL 412                          /* (0.41) E-PIANO's MODEL: TINE · REED · CLAV (two bytes: P_EP_MODEL, P_EP_CLAV) */
 enum { PG_PERFORM, PG_S1, PG_S2, PG_S3, PG_S4, PG_S5, PG_S6, PG_S7, PG_FENV, PG_AENV, PG_LFO, PG_LFODEST, PG_ARP,
        PG_CHORUS, PG_DELAY, PG_REVERB, PG_DRIVE, PG_OUTPUT, PG_GLOBAL, PG_SCALE, PG_MIXER, PG_SEQ, NPAGE };
-static const uint8_t SND_N[NTYPE] = {8, 6, 8, 7, 6, 4, 4, 3, 6, 6, 4, 5};   /* SOUND's pages per kind (TYPE comes after them) */
+static const uint8_t SND_N[NTYPE] = {8, 6, 8, 7, 6, 4, 4, 3, 6, 6, 4, 5, 5};   /* SOUND's pages per kind (TYPE comes after them) */
 #define SND_N_AC 6u                             /* the acoustic kit's pages: SPAGE[NTYPE] */
 static const page_t SPAGE[NTYPE + 1u][10] = {
     {   /* DRUMS */
@@ -567,6 +608,16 @@ static const page_t SPAGE[NTYPE + 1u][10] = {
         {"", {-1, -1, -1, -1}}, {"", {-1, -1, -1, -1}}, {"", {-1, -1, -1, -1}},
         {"FILTER ENV", {P_FA, P_FD, P_FS, P_FR}},
         {"AMP ENV", {P_AA, P_CV_DECAY, P_AR, -1}},
+    },
+    {   /* (0.46) CRATE: the source, the chord, the old sampler and the record (labels: cr_label in o3_pages.h) */
+        {"PERFORM", {P_CR_CHORD, P_CR_DUST, P_CR_WOBBLE, P_CUTOFF}},
+        {"CRATE", {P_CR_SRC, P_CR_CHORD, P_CR_VOICING, P_CR_AT}},
+        {"DUST", {P_CR_DUST, P_CR_VINYL, P_CR_WOBBLE, P_CR_START}},
+        {"FILTER", {P_CUTOFF, P_RESO, P_FENV_AMT, P_LFO_FLT}},
+        {"VOICE", {P_MODE, P_GLIDE, P_CR_VELO, P_VOLUME}},
+        {"", {-1, -1, -1, -1}}, {"", {-1, -1, -1, -1}}, {"", {-1, -1, -1, -1}},
+        {"FILTER ENV", {P_FA, P_FD, P_FS, P_FR}},
+        {"AMP ENV", {P_AA, P_CR_DECAY, P_AR, -1}},
     },
     {   /* (0.13) DRUMS with the acoustic kit: each drum's tune and decay */
         {"PERFORM", {P_K_DECAY, P_S_DECAY, P_OH_DECAY, P_CUTOFF}},

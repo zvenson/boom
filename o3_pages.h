@@ -54,6 +54,31 @@ static const char *wt_label(uint32_t p)         /* (0.41) a WAVETABLE's knobs on
     default: return 0;
     }
 }
+static const char *cr_label(uint32_t p)         /* (0.46) CRATE's knobs on the drums' bytes */
+{
+    switch (p) {
+    case P_CR_SRC: return "SOURCE"; case P_CR_CHORD: return "CHORD"; case P_CR_DUST: return "DUST"; case P_CR_WOBBLE: return "WOBBLE";
+    case P_CR_AT: return "SAMPLED"; case P_CR_VINYL: return "VINYL"; case P_CR_DECAY: return "DECAY"; case P_CR_START: return "START";
+    case P_CR_VELO: return "TOUCH"; case P_CR_VOICING: return "VOICING";
+    default: return 0;
+    }
+}
+static void cr_value(char *s, uint32_t p, uint32_t v)   /* what a CRATE knob says (s untouched: the plain number) */
+{
+    if (p == P_CR_SRC) { s[0] = 0; scat(s, CR_SRC_NAME[cr_src(v)]); }
+    else if (p == P_CR_CHORD) { s[0] = 0; scat(s, CR_CH_NAME[CR_IX(v, NCRCH)]); }
+    else if (p == P_CR_AT) { s[0] = 0; scat(s, CR_AT_NAME[CR_IX(v, NCRAT)]); }
+    else if (p == P_CR_VOICING) { s[0] = 0; scat(s, CR_VC_NAME[CR_IX(v, NCRVC)]); }
+    else if (p == P_CR_DECAY && v >= 127u) { s[0] = 0; scat(s, "NATURAL"); }
+    else if (p == P_CR_DUST) {                  /* the converters: "12 BIT 20K" */
+        float d = (float)v / 127.0f;
+        s[0] = 0;
+        if (!v) scat(s, "CLEAN");
+        else { fmt_u(s, (uint32_t)(14.0f - 7.0f * d + 0.5f)); scat(s, "B "); fmt_u(s + slen(s), (uint32_t)(32.0f * vd_exp2(-2.2f * d) + 0.5f)); scat(s, "K"); }
+    }
+    else if (p == P_CR_START) { s[0] = 0; fmt_u(s, v * 250u / 127u); scat(s, " ms"); }
+    else if (p == P_CR_VINYL || p == P_CR_WOBBLE || p == P_CR_VELO) { s[0] = 0; if (!v) scat(s, "OFF"); else { fmt_u(s, (v * 100u + 63u) / 127u); scat(s, "%"); } }
+}
 static const char *gp_label(uint32_t p)         /* (0.41) PIANO's knobs on the drums' bytes */
 {
     switch (p) {
@@ -248,6 +273,10 @@ static void page_knobs(knob_t *k)
             else if (p == P_WT_PDEC && v >= 127u) { k[i].value[0] = 0; scat(k[i].value, "HOLD"); }
             else if (p == P_WT_SUB) { k[i].value[0] = 0; if (v) fmt_u(k[i].value, v); else scat(k[i].value, "OFF"); }   /* (its byte is a time knob in MEL) */
         }
+        if (trk_type(sel) == T_CR) {            /* (0.46) */
+            const char *cl2 = cr_label((uint32_t)p); if (cl2) k[i].label = cl2;
+            cr_value(k[i].value, (uint32_t)p, v);
+        }
         if (trk_type(sel) == T_GP) {            /* (0.41) */
             const char *gl2 = gp_label((uint32_t)p); if (gl2) k[i].label = gl2;
             if (p == P_GP_TONE || p == P_GP_HAMMER) pct_bip(k[i].value, v);
@@ -261,10 +290,12 @@ static void page_knobs(knob_t *k)
         if (trk_type(sel) == T_DRUMS && live_p[sel].v[P_KIT_SRC] && ac_label((uint32_t)p, live_p[sel].v[P_KIT_SRC])) k[i].label = ac_label((uint32_t)p, live_p[sel].v[P_KIT_SRC]);
         if (drum_lvl_knob((uint32_t)i) >= 0) k[i].label = drum_lvl_label((uint32_t)p);
         k[i].v = PDEF[p].max ? (float)v / (float)PDEF[p].max : 0;
+        if (trk_type(sel) == T_CR && p == P_CR_SRC) { uint32_t q = 0; while (q < NCRSRC - 1u && CR_SRC_ORDER[q] != cr_src(v)) q++; k[i].v = (float)q / (float)(NCRSRC - 1u); }   /* (0.47: the dial by the knob's order) */
         k[i].bip = PDEF[p].kind == K_BIP || PDEF[p].kind == K_SEMI || PDEF[p].kind == K_MORPH;
         if (trk_type(sel) == T_WT) k[i].bip = p == P_WT_PENV || p == P_WT_SEMI;   /* (0.41: the bytes are MEL's) */
         if (trk_type(sel) == T_GP) k[i].bip = p == P_GP_TONE || p == P_GP_HAMMER;   /* (0.41: the bytes are the drums') */
         if (trk_type(sel) == T_EP && live_p[sel % NTRK].v[P_EP_CLAV]) k[i].bip = 0;
+        if (trk_type(sel) == T_CR && cr_label((uint32_t)p)) k[i].bip = 0;   /* (0.46: the bytes are the drums') */
         if (p == P_SM_ST_C || p == P_SM_EN_C) {   /* (0.21) as a time into the sample */
             uint32_t a2, b2, hi2;
             if (sm_region(sel % 8u, &a2, &b2, &hi2)) { k[i].value[0] = 0; fmt_secs(k[i].value, p == P_SM_ST_C ? a2 : b2); }
@@ -324,6 +355,18 @@ static void knob_turn(int i, int e)             /* e: whole detents */
         set_param((uint32_t)p, v >> 7); set_param((uint32_t)p + 1u, v & 127);
         sm_turn_t = o3_ms; sm_turn_end = (uint32_t)end;   /* (the wave zooms to it for a moment) */
         sm_auto(sel); return;
+    }
+    if (trk_type(sel) == T_CR && p == P_CR_SRC) {   /* (0.47) SOURCE: in the knob's own order */
+        uint32_t s = cr_src(ed_patch((uint32_t)p)->v[p]), k = 0; int32_t nk;
+        while (k < NCRSRC - 1u && CR_SRC_ORDER[k] != s) k++;
+        nk = clampi((int32_t)k + (e > 0 ? 1 : -1), 0, (int32_t)NCRSRC - 1);
+        set_param((uint32_t)p, (int32_t)CR_SV((uint32_t)CR_SRC_ORDER[nk])); auto_rec((uint32_t)p);
+        return;
+    }
+    if (trk_type(sel) == T_CR && cr_steps((uint32_t)p)) {   /* (0.46) CRATE's knobs of a few values: a click = the next one */
+        int32_t n = (int32_t)cr_steps((uint32_t)p), ix = clampi((int32_t)CR_IX(ed_patch((uint32_t)p)->v[p], (uint32_t)n) + (e > 0 ? 1 : -1), 0, n - 1);
+        set_param((uint32_t)p, (int32_t)CR_V((uint32_t)ix, (uint32_t)n)); auto_rec((uint32_t)p);
+        return;
     }
     if (p == P_SM_SLICES || p == P_SM_SENS) sm_auto(sel);   /* (turned: the cuts are found again) */
     set_param((uint32_t)p, (int32_t)ed_patch((uint32_t)p)->v[p] + e * (PDEF[p].max >= 100 ? 2 : 1));
@@ -412,6 +455,13 @@ static void randomize(void)
         d->v[P_CUTOFF] = (uint8_t)rn(70, 127); d->v[P_RESO] = (uint8_t)rn(0, 50); d->v[P_FENV_AMT] = (uint8_t)rn(56, 100);
         d->v[P_AA] = (uint8_t)rn(0, 80); d->v[P_AD] = (uint8_t)rn(50, 110); d->v[P_AS] = (uint8_t)rn(40, 127); d->v[P_AR] = (uint8_t)rn(30, 100);
         d->v[P_MODE] = (uint8_t)(rn(0, 4) ? M_POLY : M_MONO); d->v[P_GLIDE] = (uint8_t)(d->v[P_MODE] == M_MONO ? rn(5, 40) : 0);
+    }
+    if (ty == T_CR) {                           /* (0.46) CRATE: a source, a chord, somewhere on the record */
+        d->v[P_CR_SRC] = (uint8_t)CR_SV(rn(0, NCRSRC - 1u)); d->v[P_CR_CHORD] = (uint8_t)CR_V(rn(0, 2) ? rn(3, NCRCH - 1u) : 0u, NCRCH);
+        d->v[P_CR_VOICING] = (uint8_t)CR_V(rn(0, NCRVC - 1u), NCRVC); d->v[P_CR_AT] = (uint8_t)CR_V(rn(0, 3) ? rn(2, NCRAT - 1u) : 0u, NCRAT);
+        d->v[P_CR_DUST] = (uint8_t)rn(25, 80); d->v[P_CR_VINYL] = (uint8_t)rn(20, 65); d->v[P_CR_WOBBLE] = (uint8_t)rn(10, 60); d->v[P_CR_DECAY] = (uint8_t)(rn(0, 2) ? 127 : rn(55, 100));
+        d->v[P_CR_START] = (uint8_t)(rn(0, 3) ? 0 : rn(8, 40)); d->v[P_CR_VELO] = (uint8_t)rn(40, 90); d->v[P_AA] = 0; d->v[P_AR] = (uint8_t)rn(44, 70);
+        d->v[P_CUTOFF] = (uint8_t)rn(84, 112); d->v[P_RESO] = 0; d->v[P_FENV_AMT] = 64; d->v[P_MODE] = M_POLY; d->v[P_GLIDE] = 0;
     }
     if (ty == T_GP) {                           /* (0.41) PIANO: a grand, somewhere between soft and bright */
         d->v[P_GP_TONE] = (uint8_t)rn(30, 100); d->v[P_GP_HAMMER] = (uint8_t)rn(40, 90); d->v[P_GP_DECAY] = (uint8_t)(rn(0, 2) ? 127 : rn(70, 120));

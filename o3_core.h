@@ -2,6 +2,7 @@
 /* BOOM (OberVave 3's frame) – the state without the panel: settings, programs, the four tracks' sounds, the mixer, the master. */
 
 static uint32_t o3_ms;                          /* milliseconds, counted by the audio */
+static uint32_t midi_in_ms;                     /* (0.46, Sven 12.12.: "eine MIDI-Eingangsanzeige (Punkt)") when the last note / controller came in (0: none yet) */
 #define NFXP (P_REV_MIX - P_CHO_RATE + 1u)     /* the effects' parameters */
 #define SET_VERSION 9u                          /* (BOOM 0.2: 7 – the settings 0.2 wrote from misread sound files had MASTER at 0) */
 static struct {                                 /* = OberVave 2.0's settings, field for field */
@@ -39,7 +40,21 @@ static struct {                                 /* = OberVave 2.0's settings, fi
    /* (0.21) a SAMPLER's cuts moved by hand: each as 1/65536 of its take; smc_n 0 = the automatic ones; ok: SMC_OK */                  /* BOOM: MASTER FX (mixer row 2) – FILTER 0..128 (64 off), CRUSH, ECHO 0..127, REPEAT (never saved on); ok: MFX_OK */
     uint8_t tbank[NTRK], tb_ok;                 /* (0.41) each track's program bank (tprog: its slot there); ok: TB_OK – before, tprog was one number of 217 */
     uint8_t sc_tun;                             /* (0.42, OberVave 3.10) TUNING (an older file: 0, EQUAL) */
+    char pat_nm[64][10];                        /* (0.46, Sven 12.12.: "da steht nur P1, P2") each pattern's name – the one it was saved or loaded under; "" = none (an older file: none) */
 } set;
+static void pat_nm_set(uint32_t n, const char *s)   /* pattern n is called s (9 characters of it, without a file's ending; 0 / "": no name) */
+{
+    char *d = set.pat_nm[n % 64u]; uint32_t i = 0;
+    for (; s && s[i] && s[i] != '.' && i < 9u; i++) d[i] = s[i] >= 'a' && s[i] <= 'z' ? (char)(s[i] - 32) : s[i];
+    while (i && d[i - 1u] == ' ') i--;
+    for (; i < 10u; i++) d[i] = 0;
+}
+static const char *pat_label(char *b, uint32_t n)   /* its name, or "P<n>" (b: 12 bytes) */
+{
+    if (set.pat_nm[n % 64u][0]) { uint32_t i = 0; for (; i < 9u && set.pat_nm[n % 64u][i]; i++) b[i] = set.pat_nm[n % 64u][i]; b[i] = 0; return b; }
+    b[0] = 'P'; { uint32_t v = n % 64u + 1u; if (v >= 10u) { b[1] = (char)('0' + v / 10u); b[2] = (char)('0' + v % 10u); b[3] = 0; } else { b[1] = (char)('0' + v); b[2] = 0; } }
+    return b;
+}
 #define TB_OK 0x3Bu
 #define MFX_OK 0x4Fu
 #define SMC_OK 0x5Cu
@@ -457,7 +472,7 @@ static void param_value(char *s, uint32_t p, uint32_t v)
     case K_TYPE: scat(s, TYPE_NAME[v % NTYPE]); break;
     case K_DTYPE: scat(s, BDT_NAME[v % NBDT]); break;
     case K_BGATE: scat(s, BGATE_NAME[v & 1u]); break;
-    case K_KSRC: scat(s, KSRC_NAME[v % 3u]); break;
+    case K_KSRC: scat(s, KSRC_NAME[v % 4u]); break;
     case K_SMTRK: scat(s, SMTRK_NAME[v % 9u]); break;
     case K_SMN: fmt_u(s, v + 2u); break;   /* (0.21) 2..16 */
     case K_SMPOS: fmt_u(s, (v * 100u + 63u) / 127u); scat(s, "%"); break;
