@@ -205,6 +205,29 @@ static void seq_from_top(uint32_t t)            /* track t: step 1 in this block
     }
 }
 
+/* (0.48, Sven: "Spuren die leer sind sollten nicht laufen – wenn man die dann aufnimmt, starten die unabhängig vom Rest
+ * bei 1") a track with no note in its steps does not run: at the start and when a pattern comes in it is switched off
+ * (shown stopped) – unless it was asked for (a pad) or REC waits on it (ctl_rec_keep: the chosen track while REC is armed).
+ * Recorded or given a note it starts on the next bar from its step 1 (rec_track_ready, seq_empty_poll in o3_seq.h).
+ * Audio, DAW and TIME tracks are left alone. ui_empty_off: which tracks this switched off (the UI starts them later). */
+static volatile uint32_t ctl_rec_keep, ui_empty_off;
+static int seq_trk_empty(const pattern_t *p, uint32_t t)
+{
+    uint32_t len = p->trk[t].len > SEQ_STEPS ? SEQ_STEPS : p->trk[t].len;
+    if (p->trk[t].tm) return 0;
+    for (uint32_t i = 0; i < len; i++) for (uint32_t c = 0; c < SEQ_CHORD; c++) if (p->st[t][i].note[c]) return 0;
+    return 1;
+}
+static void seq_empty_off(uint32_t keep)        /* (audio thread) the empty tracks off, but not those in keep */
+{
+    uint32_t off = 0;
+    keep |= ctl_rec_keep | ctl_au_type | ctl_trk_daw | ctl_tm_grow;
+    for (uint32_t t = 0; t < NTRK; t++) if (!(keep >> t & 1u) && (ctl_trk_on >> t & 1u) && seq_trk_empty(&pat, t)) off |= 1u << t;
+    if (!off) return;
+    for (uint32_t t = 0; t < NTRK; t++) if (off >> t & 1u) seq_release_t(t);
+    ctl_trk_on &= ~off; ui_empty_off |= off;
+}
+
 static void seq_take_requests(void)             /* the start / stop requests (on a downbeat, or at once when stopped) */
 {
     uint32_t p = trk_pending(), t;
@@ -349,6 +372,7 @@ static void seq_eighth(uint32_t e, uint32_t quarter)
                 for (t = 0; t < NTRK; t++) { if (pat.trk[t].mute == 1u) on |= 1u << t; else if (pat.trk[t].mute == 2u) on &= ~(1u << t); }
                 ctl_trk_on = on;
             }
+            seq_empty_off(trk_pending());       /* (0.48) */
             if (ctl_snd_swap) { for (t = 0; t < NTRK; t++) { snd_old[t] = live_p[t]; live_p[t] = snd_q[t]; } ctl_snd_swap = 0; }
             mx_swap_in();                       /* (its mixer, drive and master on the same downbeat) */
             au_swap_in();                       /* (3.8: and its audio tracks, from their top) */
@@ -377,6 +401,7 @@ static void seq_tick(void)
                                                  * track in this block (exchange: a restart asked meanwhile is not lost) */
         au_song = 0;                            /* (3.7) bar 1 (a count-in: after it) */
         for (t = 0; t < NTRK; t++) au_from[t] = 0;
+        seq_empty_off(trk_pending());           /* (0.48) empty tracks do not run (a pad's request wins) */
         seq_take_requests();
         for (t = 0; t < NTRK; t++) seq_from_top(t);
         seq_beat_cnt = 0;

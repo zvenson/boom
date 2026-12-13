@@ -1328,8 +1328,23 @@ static void seq_swap_check(void)
     pat_edited = 0; slot_sel = set.pat; set_touch();
     { static char msg[16]; msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), set.pat + 1u); say(msg); }
 }
+/* (0.48) a track the sequencer switched off for being empty (ui_empty_off): once it has notes – drawn in STEPS, put there
+ * by BEAT or a LOAD – it starts on the next bar from its step 1, on its own; a REC take starts it itself (rec_track_ready) */
+static void seq_empty_poll(void)
+{
+    uint32_t m = ui_empty_off;
+    ctl_rec_keep = rec ? 1u << sel : 0u;        /* (REC armed: the chosen track keeps running – it records from bar 1) */
+    if (!m) return;
+    for (uint32_t t = 0; t < NTRK; t++) {
+        if (!(m >> t & 1u)) continue;
+        if (((ctl_trk_on | trk_pending()) >> t & 1u) || !ctl_seq_run) { __atomic_fetch_and(&ui_empty_off, ~(1u << t), __ATOMIC_ACQ_REL); continue; }
+        if (rec == REC_ON && sel == t) continue;   /* (REC: the first note starts it, rec_track_ready) */
+        if (!seq_trk_empty(&pat, t)) { trk_start_req(t); __atomic_fetch_and(&ui_empty_off, ~(1u << t), __ATOMIC_ACQ_REL); }
+    }
+}
 static void seq_poll(void)
 {
+    seq_empty_poll();
     arp_rec_drain();                            /* (the arp's notes into REC – each carries where it played) */
     seq_swap_check();                           /* (a pattern swapped in on the downbeat: the panel follows) */
     if (pat_requeue && ui_pat_swapped == swap_seen && ctl_pat_swap == 0u) { uint32_t n = pat_requeue - 1u; pat_requeue = 0; pat_go(n); }
