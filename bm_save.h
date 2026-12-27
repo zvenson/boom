@@ -133,7 +133,7 @@ static int pat_des(const uint8_t *b, uint32_t len, pattern_t *p)
             r += ns * ssz;
             for (uint32_t l = 0; l < nl && l < NLANE; l++) {
                 const uint8_t *q = r + l * (1u + ns);
-                p->lane[t][l].param = q[0] < NPARAM ? q[0] : AUTO_NONE;
+                p->lane[t][l].param = q[0] < NPARAM + NAX ? q[0] : AUTO_NONE;   /* (0.60: the mixer's and the song's knobs too) */
                 memcpy(p->lane[t][l].v, q + 1, ns < SEQ_STEPS ? ns : SEQ_STEPS);
             }
         }

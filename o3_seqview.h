@@ -20,7 +20,7 @@ static void view_tabs(void)
     for (int i = 0; i < 4; i++) {
         int x = CX0 + i * COLW, on = V[i] == seq_view || (V[i] == SV_STEPS && seq_view == SV_BEAT);
         vg_round(x, 41, COLW - 6, 26, 5, on ? KEY_RGB[CK_SEQ] : CELL);
-        vg_text(V[i] == SV_STEPS && seq_view == SV_BEAT ? "BEAT" : V[i] == SV_STEPS && au_is(sel) ? "CUT" : V[i] == SV_STEPS && seq_shift ? "STEP+" : V[i] == SV_TRACK && seq_shift ? "TRACK+" : SV_NAME[V[i]], x + (COLW - 6) / 2, 46, VG_MED, on ? 0x000000 : DIM, VG_CENTER);
+        vg_text(V[i] == SV_STEPS && seq_view == SV_BEAT ? (BEAT_HATS ? "HATS" : "BEAT") : V[i] == SV_STEPS && au_is(sel) ? "CUT" : V[i] == SV_STEPS && seq_shift ? "STEP+" : V[i] == SV_TRACK && seq_shift ? "TRACK+" : SV_NAME[V[i]], x + (COLW - 6) / 2, 46, VG_MED, on ? 0x000000 : DIM, VG_CENTER);
     }
 }
 static void state_text(uint32_t t, int x, int y)
@@ -39,12 +39,19 @@ static void tracks_view(void)                   /* the four in view one under th
         char b[24], n[PATCH_NAME + 1], l[2] = {(char)('A' + t), 0};
         vg_round(CX0, y, CW - 14, 29, 4, on ? vg_mix(BG, c, 0.38f) : CELL);
         if (on) vg_frame(CX0, y, CW - 14, 29, 2, c);   /* (0.32, Sven: "deutlicher") the selected one framed in its colour */
-        vg_round(CX0 + 4, y + 3, 23, 23, 3, c); vg_text(l, CX0 + 15, y + 6, VG_MED, 0x000000, VG_CENTER);
+        /* (0.53, Sven 18.12.2026: "wenn ein Track gemutet ist, sieht man es unter Tracks nicht – kleine Aussteuerungsanzeige
+         * pro Spur? Oder ausgrauen?") both: a muted track (or one silenced by another's SOLO) is greyed, with a red M (SOLO: a
+         * yellow S) in its instrument's place; every track has a small level meter beside its letter */
+        uint32_t mu = set.mix_mute >> t & 1u, so = set.mix_solo >> t & 1u, quiet = mu || (set.mix_solo && !so);
+        vg_round(CX0 + 4, y + 3, 23, 23, 3, quiet ? CELL2 : c); vg_text(l, CX0 + 15, y + 6, VG_MED, quiet ? MUTED : 0x000000, VG_CENTER);
+        { int mh = meter[t] * 23 / 44; vg_rect(CX0 + 28, y + 3, 3, 23, CELL2); if (mh) vg_rect(CX0 + 28, y + 26 - mh, 3, mh, meter[t] > 40u ? RED : GREEN); }
+        if (quiet) c = vg_mix(BG, c, 0.3f);     /* (its steps and bars dim too) */
         if (au_is(t)) { au_row(t, y, on); state_text(t, 452, y + 6); continue; }   /* (3.7) an audio track */
         fmt_u(b, prog_num(trk_prog[t])); prog_name(trk_prog[t], n); scat(b, " "); scat(b, n);
         if (trk_type(t) == T_MIDI) { b[0] = 0; scat(b, "MIDI · CH "); fmt_u(b + slen(b), live_p[t].v[P_MI_CH] % 16u + 1u); }   /* (0.30) its channel, whatever the sound's name */
-        trk_icon(trk_icon_of(t), CX0 + 32, y + 7, on ? FG : DIM, on ? vg_mix(BG, c, 0.38f) : CELL);   /* (0.44) its instrument */
-        vg_text(b, CX0 + 53, y + 6, VG_MED, on ? FG : DIM, VG_LEFT);
+        if (mu || so) { vg_round(CX0 + 33, y + 6, 17, 17, 3, mu ? RED : 0xFFE14D); vg_text(mu ? "M" : "S", CX0 + 41, y + 7, VG_MED, 0x000000, VG_CENTER); }
+        else trk_icon(trk_icon_of(t), CX0 + 32, y + 7, on ? FG : DIM, on ? vg_mix(BG, c, 0.38f) : CELL);   /* (0.44) its instrument */
+        vg_text(b, CX0 + 53, y + 6, VG_MED, quiet ? MUTED : on ? FG : DIM, VG_LEFT);
         for (uint32_t s = 0; s < 16u; s++) {    /* the bar playing (stopped: the first) */
             uint32_t i = pg * pw + s; const step_t *st = seq_step(t, i);
             int x = 178 + (int)s * 12, have = i < len && st->note[0] && !(st->ratch & STEP_OFF);
@@ -144,7 +151,7 @@ static void drum_grid_view(const char *hint)     /* (0.44) hint: BEAT's line und
     scat(b, follow_text(t));
     vg_text(b, 470, 186, VG_MED, ctl_seq_run && pos / pw != pg ? ACCENT : DIM, VG_RIGHT);
     if (rec) vg_text(rec == REC_ON ? "\xe2\x97\x8f REC" : "REC ARMED", CX0, 186, VG_MED, RED, VG_LEFT);
-    else vg_text(hint ? hint : seq_shift ? (drum_grid() ? "SHIFT: THE DRUM'S LEVEL \xc2\xb7 RATCHET \xc2\xb7 CHANCE" : "SHIFT: RATCHET \xc2\xb7 CHANCE \xc2\xb7 ON/OFF") : "A: STEP \xc2\xb7 B: DRUM \xc2\xb7 DATA PUSH: ON/OFF \xc2\xb7 SEQ: BEAT", CX0, 186, VG_MED, hint ? DIM : MUTED, VG_LEFT);
+    else vg_text(hint ? hint : seq_shift ? (drum_grid() ? "SHIFT: THE DRUM'S LEVEL \xc2\xb7 RATCHET \xc2\xb7 CHANCE" : "SHIFT: RATCHET \xc2\xb7 CHANCE \xc2\xb7 ON/OFF") : "PUSH A: SET \xc2\xb7 B: CLEAR \xc2\xb7 DATA: ON/OFF \xc2\xb7 SEQ: BEAT", CX0, 186, VG_MED, hint ? DIM : MUTED, VG_LEFT);
 }
 static void steps_view(void)                    /* the cursor's bar: a kit's drum grid, else the piano roll */
 {
@@ -200,7 +207,7 @@ static void steps_view(void)                    /* the cursor's bar: a kit's dru
     scat(b, follow_text(t));
     vg_text(b, 470, 186, VG_MED, ctl_seq_run && pos / pw != pg ? ACCENT : DIM, VG_RIGHT);
     if (rec) vg_text(rec == REC_ON ? "● REC" : "REC ARMED", CX0, 186, VG_MED, RED, VG_LEFT);
-    else vg_text(seq_shift ? "SHIFT: RATCHET · CHANCE · ON/OFF" : roll_fold ? "FOLD: ONLY THE NOTES USED · ENTER: ALL KEYS" : "DATA: STEP · PUSH: ON/OFF · ENTER: FOLD", CX0, 186, VG_MED, MUTED, VG_LEFT);
+    else vg_text(seq_shift ? "SHIFT: RATCHET · CHANCE · ON/OFF" : roll_fold ? "FOLD: ONLY THE NOTES USED · ENTER: ALL KEYS" : "PUSH A: SET · B: CLEAR · DATA: ON/OFF · ENTER: FOLD", CX0, 186, VG_MED, MUTED, VG_LEFT);
 }
 static void tm_view(uint32_t t)                 /* (0.32) TRACK: the track as a time line, as long as it is – its notes where they
                                                  * are played, how high, how long; the beats and bars behind them. TIME: the take,
@@ -310,7 +317,7 @@ static void slots_view(void)                    /* 8 patterns a page (64 in all,
     }
     {   /* which page of 8, and where the playing one is */
         char t[48]; t[0] = 0; scat(t, "PAGE "); fmt_u(t + slen(t), pg + 1u); scat(t, "/"); fmt_u(t + slen(t), (NPAT + 7u) / 8u);
-        scat(t, seq_shift ? " · SHIFT + 4: CLEAR" : " · 2: MOVE · SHIFT + 4: CLEAR"); if (set.pat / 8u != pg) { scat(t, " · PLAYING P"); fmt_u(t + slen(t), set.pat + 1u); }
+        scat(t, " · ENTER: GO · PUSH A: COPY · B: CLEAR"); if (set.pat / 8u != pg) { scat(t, " · PLAYING P"); fmt_u(t + slen(t), set.pat + 1u); }
         vg_text(t, CX0, 186, VG_MED, DIM, VG_LEFT);
         for (uint32_t q = 0; q < (NPAT + 7u) / 8u; q++) vg_rect(470 - (int)((NPAT + 7u) / 8u - q) * 12, 190, 9, 9, q == pg ? FG : q == set.pat / 8u ? GREEN : CELL2);
     }
@@ -341,5 +348,5 @@ static void seq_leds(void)                      /* STEPS: the steps (set: the tr
         }
         return;
     }
-    perf_leds();                                /* (BOOM) TRACKS etc.: as the sound pages – the four in view, then the notes */
+    mixer_leds();                               /* (0.50) TRACKS etc.: as the MIXER – rows 1-2 start / stop A-H, rows 3-4 mute */
 }

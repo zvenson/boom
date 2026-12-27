@@ -401,7 +401,17 @@ static void pre_save(void)
     ct_add("patch", &live_p[sel % NTRK], sizeof(patch_t));
     prog_name(trk_prog[sel % NTRK], dflt);
     ct_finish(FK_PRESET, dflt[0] ? dflt : "PRESET");
-    say("SAVING THE PRESET ...");
+    /* (0.59, Sven 27.12.2026: "selbst wenn man das Instrument saved ist es nicht wieder da – außer man lädt es nochmal
+     * explizit ... wenn man ein Werkspreset saved, dann sollte es überschrieben werden") F4 SAVE wrote the file and left the
+     * slot as it was: one sound further and back, the factory sound again. SAVE keeps the sound in its SLOT now, as the
+     * SAVE key does (o3_pages.h save_tap) – the file on the card is the copy to carry away. */
+    {
+        uint32_t t = sel % NTRK, n = trk_prog[t] % NPROG;
+        patch_t sp = live_p[t];
+        prog_put(n, &sp); trk_edited[t] = 0; set_tprog(t, n); set_touch();
+        for (uint32_t u = 0; u < NTRK; u++) if (u != t && trk_prog[u] == n && !trk_edited[u]) { live_p[u] = sp; if (!u) fx_keep(&live_p[0]); }
+    }
+    say("SAVED IN ITS SLOT · AND AS A FILE ...");
 }
 static void pre_loaded(void)
 {
@@ -782,14 +792,14 @@ static void files_view(void)
     if (F_SAVE) {
         if (fk == FK_SONG) { scat(b, "NOW: "); scat(b, set.song[0] ? set.song : "(not saved yet)"); scat(b, " · 64 patterns, sounds, mixers, audio"); }
         else if (fk == FK_PATTERN) { scat(b, "PATTERN "); fmt_u(b + slen(b), pn); scat(b, " with its sounds, mixer and audio (the takes as WAVs beside it)"); }
-        else if (fk == FK_PRESET) { char n[PATCH_NAME + 1]; prog_name(trk_prog[sel % NTRK], n); scat(b, "TRACK "); scat(b, tl); scat(b, "'S SOUND: "); scat(b, n); if (trk_edited[sel % NTRK]) scat(b, " (edited)"); }
+        else if (fk == FK_PRESET) { char n[PATCH_NAME + 1]; prog_name(trk_prog[sel % NTRK], n); scat(b, "TRACK "); scat(b, tl); scat(b, "'S SOUND: "); scat(b, n); if (trk_edited[sel % NTRK]) scat(b, " (edited)"); scat(b, " – INTO ITS SLOT + A FILE"); }
         else if (fk == FK_DX) scat(b, "DX7 banks (.syx) are loaded, not saved: F3 LOAD, kind DX BANK");
         else if (fk == FK_MIDI) { scat(b, "PATTERN "); fmt_u(b + slen(b), pn); scat(b, " AS A MIDI FILE: 6 tracks, channels 1-6 – for the DAW"); }
         else scat(b, f_n ? "A TAKE AS A WAV – DATA: WHICH ONE (every pattern's audio)" : "A TAKE AS A WAV – nothing recorded or loaded yet");
     }
     else if (fk == FK_SONG) scat(b, "VIBE FM/boom/ – ENTER twice loads (replaces everything)");
     else if (fk == FK_PATTERN) { scat(b, "ENTER twice → PATTERN "); fmt_u(b + slen(b), f_tpat % NPAT + 1u); scat(b, f_tpat % NPAT == set.pat % NPAT ? " (this one, stopped)" : ""); scat(b, " · KNOB 3: WHICH"); }
-    else if (fk == FK_PRESET) { scat(b, "VIBE FM/boom/ – ENTER: TRACK "); scat(b, tl); scat(b, "'S SOUND (edited, STORE keeps it)"); }
+    else if (fk == FK_PRESET) { scat(b, "VIBE FM/boom/ – ENTER: TRACK "); scat(b, tl); scat(b, "'S SOUND (then F4 SAVE keeps it in its slot)"); }
     else if (fk == FK_MIDI) scat(b, "VIBE FM/boom/ – exported patterns; drag them into the DAW from that folder");
     else if (fk == FK_DX) scat(b, "VIBE FM/boom/ – .syx: ENTER twice = its 32 sounds in the DX slots");
     else { char tt[2] = {(char)('A' + f_ttrk % NAU), 0}; scat(b, f_dir[0] ? f_dir : "SOURCES"); scat(b, "  →  P"); fmt_u(b + slen(b), f_tpat % NPAT + 1u); scat(b, " TRACK "); scat(b, tt); scat(b, " · KNOB 3 / 4: WHERE"); }

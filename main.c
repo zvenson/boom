@@ -9,7 +9,7 @@
  *   o3_*.h        OberVave's panel: core, drawing, storage, pages, mixer, sequencer views, files, DAW, menu
  *   main.c        the SDK's four functions: audio, controls, MIDI, drawing
  *
- * Controls = OberVave 3.9: F1 MIXER, F2 TRACKS, F3 LOAD, F4 SAVE, F5 STORE (SHIFT: HOLD), F6 GLOBAL (SHIFT: UNDO); the
+ * Controls = OberVave 3.9: F1 MIXER, F2 TRACKS, F3 LOAD, F4 SAVE, F5 UNDO (SHIFT: REDO), F6 GLOBAL (SHIFT: STORE – 0.50); the
  * colour keys SOUND ENV LFO ARP FX SEQ; A track, B sound (DRUMS: the kit), DATA pattern; pads: row 1 start/stop, row 2 the
  * track, rows 3-4 notes – on a DRUMS track the eight drums (KICK SNARE CLAP RIM · CH OH SNAP PERC). TYPE (SOUND's last
  * page): DRUMS · BASS · MEL · AUDIO per track and pattern. */
@@ -101,7 +101,8 @@ static void engine_piece(uint32_t n)            /* n frames (a multiple of 16) i
         }
         else for (uint32_t j = 0; j < n; j++) eng_x[t][0][j] = eng_x[t][1][j] = 0.0f;
     }
-    master(eng_l, eng_r, (int)n);               /* (3.7: per piece – RESAMPLE takes what is heard, to the frame) */
+    master(eng_l, eng_r, (int)n);
+    sp_take(eng_l, eng_r, n);                   /* (0.54) the mixer's spectrum: what goes out */               /* (3.7: per piece – RESAMPLE takes what is heard, to the frame) */
     au_capture(eng_l, eng_r, n);
     for (ms_acc += n * 1000u; ms_acc >= obv_fs; ms_acc -= obv_fs) o3_ms++;
     eng_frames += n;
@@ -135,9 +136,17 @@ static void daw_follow(uint32_t ahead, uint32_t frames)
 }
 /* 3.1 (SDK 9): MIDI OUT – the tracks' notes on the global channel and the next three (OMNI: 1-4); nothing while it is off */
 static uint32_t mo_ch(void);
+/* (0.51, Sven 18.12.2026: "es darf sich nur nicht selbst aufnehmen") the notes we send come back from a device or a computer
+ * that passes MIDI through (MIDI OUT on, a MIDI track): played as if a key were hit, and REC wrote them into the track a
+ * second time. A note-on that comes in within MO_ECHO_MS of the same note going out is our own: it and its note-off are
+ * passed over (midi()). */
+#define MO_ECHO_MS 50u
+static uint32_t mo_echo_t[128];                 /* when the note last went out (o3_ms | 1) */
+static uint8_t mo_echo_on[16][128];             /* an echo's note-on passed over on this channel: its note-off too */
 static void mo_note(uint32_t part, uint32_t note, uint32_t vel, uint32_t on)
 {
     if (!set.midi_out) return;
+    if (on) mo_echo_t[note & 127u] = o3_ms | 1u;
     uint32_t ch = (mo_ch() - 1u + part) & 15u;
     vibe_midi_send_at((uint8_t)((on ? 0x90u : 0x80u) | ch), (uint8_t)(note & 127u), (uint8_t)(on ? (vel ? vel & 127u : 1u) : 0u), (int)(mo_base + mo_tick));
 }
@@ -163,6 +172,7 @@ static void mt_note(uint32_t part, uint32_t note, uint32_t vel, uint32_t on)
     if (on) {
         if (mt_on[part][note]) mt_send(0x80u | (mt_on[part][note] - 1u), note, 0);   /* (again while it sounds: off first) */
         mt_send(0x90u | ch, note, pv[P_MI_VEL] ? pv[P_MI_VEL] : vel ? vel : 1u);
+        mo_echo_t[note] = o3_ms | 1u;               /* (0.51) */
         mt_on[part][note] = (uint8_t)(ch + 1u);
     } else if (mt_on[part][note]) { mt_send(0x80u | (mt_on[part][note] - 1u), note, 0); mt_on[part][note] = 0; }
 }
@@ -290,7 +300,7 @@ void vibe_on_init(float sr)
     au_boot();                                  /* (3.7) the audio tracks: their settings, their takes from the card */
     scope_state = 1;
     splash_unpack();
-    vibe_log("BOOM 0.48 (native VIBE, 8 tracks, DX7, STRINGS and E-PIANO kinds, drum grid, delay and reverb modes, tube amp insert, own outputs, DAW mode)");
+    vibe_log("BOOM 0.61 (native VIBE, 8 tracks, DX7, STRINGS and E-PIANO kinds, drum grid, delay and reverb modes, tube amp insert, own outputs, DAW mode)");
 }
 
 static void leave_seq_edit(void) { step_held = -1; audition_off(); entry_reset(); }
@@ -306,7 +316,7 @@ static uint32_t pad_note(uint32_t pad)          /* pads 9-16 = 2.0's white keys 
 {
     static const uint8_t W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
     if (drums_sel()) return DRUM_NOTE[PAD_DRUM[pad % 8u]];
-    if (smp_chop_sel()) return 48u + pad % 8u;   /* (0.24) row 3: slices 1-4, row 4: 5-8 */
+    if (smp_chop_sel()) return 48u + (pad + 8u) % 16u;   /* (0.24) row 3: slices 1-4, row 4: 5-8 · (0.50) rows 1-2: 9-16 */
     return (uint32_t)clampi(53 + 12 * set.oct + W[pad % 16u], 0, 127);
 }
 static uint8_t pad_sent[VIBE_PADS];             /* the note a held pad plays + 1 */
@@ -316,7 +326,8 @@ static void seq_key(void)                       /* SEQ: into the sequencer (TRAC
 {
     if (!in_seq()) { seq_back = page; go(PG_SEQ); seq_view = SV_TRACKS; return; }
     menu = 0; leave_seq_edit();
-    if (seq_view == SV_STEPS && drum_grid()) seq_view = SV_BEAT;   /* (0.44) a DRUMS track: STEPS, then its BEAT creator */
+    if (seq_view == SV_STEPS && drum_grid()) { seq_view = SV_BEAT; beat_hatpg = 0; }   /* (0.44) a DRUMS track: STEPS, then its BEAT creator */
+    else if (seq_view == SV_BEAT && !beat_hatpg && drum_grid()) beat_hatpg = 1;   /* (0.49) then its HATS */
     else if (seq_view == SV_BEAT || seq_view == SV_STEPS) seq_view = SV_TRACK;   /* (STEP+ is SHIFT in STEPS) */
     else seq_view = seq_view == SV_SLOTS ? SV_TRACKS : seq_view + 1u;
     if (seq_view == SV_SLOTS) slot_sel = pat_queue ? pat_queue - 1u : set.pat;
@@ -356,23 +367,26 @@ static void button(int id, int down)
         else if (ret_down) { ret_down = 0; if (!ret_used && !menu) { k_lock = !k_lock; say(k_lock ? "K KEYS PLAY NOTES" : "K KEYS: PAGES"); } }
         return;
     }
-    if (id == VB_F5) {                          /* SAVE: tapped asks / saves (in the sequencer: the pattern now); held + ENTER: the dice; SHIFT: HOLD */
-        if (down) { f5_down = 1; f5_used = 0; if (shift) { hold ^= 1u << sel; ctl_hold = hold; f5_used = 1; say(hold >> sel & 1u ? "HOLD ON" : "HOLD OFF"); } }
-        else {
-            if (f5_down && !f5_used) {
-                if (in_seq()) {                 /* the pattern: asks first (− / + of a controller pass over F5), tapped again: saved */
-                    if (!pat_save_armed) { pat_save_armed = 1; save_t = o3_ms; }
-                    else { pat_save_armed = 0; pats_dirty |= 1ull << set.pat; store_t = o3_ms - 2000u; say("PATTERN SAVED"); }
-                }
-                else save_tap();
-            }
-            f5_down = 0;
-        }
+    /* (0.50, Sven: "Könnte Store nicht zu Undo werden?") F5: UNDO, SHIFT + F5: REDO. STORE – the track's sound into a slot of
+     * its kind: tapped asks, again saves; held + ENTER: the dice – is SHIFT + F6 now (UNDO's old place). A pattern saves
+     * itself (edited()), F5 no longer asks for it; HOLD is the ARP key's on its page. */
+    if (id == VB_F5) { if (down && !reset_ask) { if (shift) seq_redo(); else seq_undo(); } return; }
+    if (id == VB_F6 && (down ? shift : f5_down)) {   /* (f5_down: the STORE key held) */
+        if (down) { f5_down = 1; f5_used = 0; }
+        else { if (!f5_used) save_tap(); f5_down = 0; }
         return;
     }
     if (!down) return;
     if (reset_ask) { reset_ask = 0; if (id == VB_ENTER || id == VB_DATA_PUSH) reset_all(); return; }   /* the question: ENTER = yes */
     if (id != VB_DATA_PUSH && id != VB_ENTER) save_armed = pat_save_armed = 0;
+    if ((id == VB_X1 + 4 || id == VB_X1 + 5) && !menu && !files_on) {   /* (0.50, Sven: "push A oder B – eines könnte setzen, eines
+                                                 * löschen") encoder A pushed (X5): set · B pushed (X6): clear – the cursor's step in
+                                                 * STEPS and BEAT; PATTERNS: A copies this pattern into the chosen slot, B clears it */
+        int a = id == VB_X1 + 4;
+        if (in_seq() && seq_view == SV_SLOTS) { if (a) pat_copy(slot_sel); else pat_clear(); }
+        else if (in_seq() && (SV_ENTRY(seq_view) || (seq_view == SV_BEAT && drum_grid())) && !au_is(sel)) step_put(a);
+        return;
+    }
     if (id >= VB_X1 && id < VB_X1 + 4 && !menu) {   /* (8.11.2026, Sven) a device's extra buttons X1-X4 – the VIBE Box's encoder 1-4
                                                        pushes (SDK 19): MIXER = mute A-D (SHIFT: solo) · SEQUENCER = start / stop A-D */
         uint32_t t = col_trk((uint32_t)(id - VB_X1));
@@ -386,7 +400,8 @@ static void button(int id, int down)
         return;
     }
     switch (id) {
-    case VB_K1 + CK_SOUND: if (in_seq() && SV_ENTRY(seq_view) && !menu && !au_is(sel)) seq_clear_cursor(); else sound_key(); break;
+    case VB_K1 + CK_SOUND: sound_key(); break;  /* (0.50, Sven: "in STEPS löscht K1 die Steps anstatt dass man zu K1 kommt") SOUND is SOUND
+                                                 * everywhere – the step: A pushed sets, B pushed clears, DATA's push does both */
     case VB_K1 + CK_ENV: go(cycle_page(PG_FENV, 2)); break;
     case VB_K1 + CK_LFO: go(cycle_page(PG_LFO, 2)); break;
     case VB_K1 + CK_ARP: if (page == PG_ARP && !menu) { hold ^= 1u << sel; ctl_hold = hold; say(hold >> sel & 1u ? "HOLD ON" : "HOLD OFF"); } else go(PG_ARP); break;
@@ -399,17 +414,18 @@ static void button(int id, int down)
     case VB_LEFT: prog_step(-1); break;
     case VB_RIGHT: prog_step(1); break;
     case VB_F6:                                 /* GLOBAL → OUTPUT → FILES (3.7) → GLOBAL; SHIFT: UNDO */
-        if (shift) seq_undo();
-        else if (files_on) go(PG_GLOBAL);
+        if (files_on) go(PG_GLOBAL);
         else go(page == PG_GLOBAL ? PG_OUTPUT : page == PG_OUTPUT ? PG_SCALE : PG_GLOBAL);   /* (3.10: SCALE) */
         break;
     case VB_HOME: case VB_MENU: menu = !menu; break;   /* (3.11.2026, Protokoll 3.2: HOME = what every control does, everywhere) */
     case VB_ENTER: case VB_DATA_PUSH:
         if (rec_down) { rec_armed_pads = 1; au_arm_toggle(sel); break; }   /* (0.29) REC held + ENTER: the chosen track's ARM (E-H too) */
         if (files_on && !menu) { files_enter(); break; }   /* (3.7) FILES: do it */
-        if (in_seq() && seq_view == SV_TRACKS && !menu && !f5_down) { au_type_toggle(sel); break; }
+        if (in_seq() && seq_view == SV_SLOTS && !menu && !f5_down) { pat_go(slot_sel); break; }   /* (0.50) PATTERNS: ENTER goes to the chosen slot (was knob 3 turned). TRACKS: ENTER no longer
+                                                 * makes the track an AUDIO track by accident – that is SOUND > TYPE */
         if (page == PG_S1 && trk_type(sel) == T_SMP && !in_seq() && !menu && !f5_down) { if (shift) sm_cut_del(sel); else sm_cut_add(sel); break; }   /* (0.21) CHOP by hand */
         if (id == VB_DATA_PUSH && in_seq() && (SV_ENTRY(seq_view) || (seq_view == SV_BEAT && drum_grid())) && !menu && !f5_down && !au_is(sel)) { step_toggle(); break; }   /* (0.32) DATA: the cursor's step on / off */
+        if (id == VB_ENTER && in_seq() && seq_view == SV_BEAT && drum_grid() && !menu && !f5_down && !save_armed) { beat_dice(shift || beat_hatpg); break; }   /* (0.49) BEAT: ENTER dice; HATS (or SHIFT + ENTER): new hats */
         if (in_seq() && seq_view == SV_STEPS && !menu && !f5_down && !au_is(sel) && !drum_grid()) { roll_fold = !roll_fold; say(roll_fold ? "FOLD: ONLY THE NOTES USED" : "ALL KEYS"); break; }   /* (0.16) the piano roll: FOLD */   /* (3.7) TRACKS: SYNTH <-> AUDIO */
         if (f5_down) { randomize(); f5_used = 1; save_armed = 0; say("NEW SOUND"); }
         else if (save_armed && id == VB_ENTER) save_restore();   /* (0.41) */
@@ -443,23 +459,36 @@ static void pad(uint32_t p, int down, float vel)
     if (rec_down && p < 8u && p < NTRK) { rec_armed_pads = 1; pad_sent[p] = 0; au_arm_toggle(p); return; }   /* (0.41: rows 1-2 = A-H, fixed) */   /* (0.29, Sven 15.11.) REC held + a pad of row 1:
                                                  * that track's ARM, on any page – and REC lets go without clearing anything */
     if (in_seq() && SV_ENTRY(seq_view) && !au_is(sel)) { step_pad_down(p, (uint32_t)(vel * 126.0f) + 1u); return; }
-    if (in_seq() && SV_ENTRY(seq_view)) { if (p < 8u) perf_pad(p, shift); return; }   /* (an audio track in STEPS: rows 1-2 as in TRACKS) */   /* (an audio track: no steps – the rows as in TRACKS) */   /* STEPS: the 16 steps of the bar (a new one as hard as hit) */
-    if (page == PG_MIXER) {                   /* row 1 start / stop – and that track is the chosen one at once (Sven 23.10.) */
-        if (p < 8u) { if (p < NTRK) { trk_select(p); if (rec) trk_record(p); else trk_launch(p); } }   /* (0.41) rows 1-2: A-D, E-H fixed – start / stop, chosen at once */
-        else mixer_pad(p, shift);
+    /* (0.50, Sven 18.12.2026: "wenn man in der Spur drin ist, spielt nur die Spur – also nur die 16 – und wenn man in Tracks
+     * ist, dann macht's Mute und so; so ist's zu verwirrend") two jobs, never mixed on one page:
+     *   the SEQUENCER (but STEPS: its 16 steps) and the MIXER – rows 1-2 start / stop A-H (REC: record, SHIFT: choose),
+     *                                                          rows 3-4 mute A-H (SHIFT: solo)
+     *   every sound page – all 16 pads play the chosen track */
+    if (in_seq() || page == PG_MIXER) {
+        if (p >= 8u) {
+            uint32_t t = p - 8u;
+            if (t >= NTRK) return;
+            mixer_pad(p, shift);
+            say_trk(shift ? (set.mix_solo >> t & 1u ? " SOLO" : " SOLO OFF") : (set.mix_mute >> t & 1u ? " MUTED" : " ON"), t);
+        }
+        else if (page == PG_MIXER) { if (p < NTRK) { trk_select(p); if (rec) trk_record(p); else trk_launch(p); } }   /* (Sven 23.10.: and that track is the chosen one at once) */
+        else perf_pad(p, shift);
         return;
     }
-    /* (BOOM) TRACKS: rows 1-2 the four tracks in view, rows 3-4 play the chosen one – as the sound pages */
-    if (p < 8u) { perf_pad(p, shift); return; } /* (0.41) rows 1-2: start / stop A-D, E-H (REC: record; SHIFT: choose) */
-    if (!set.sc_pads && !drums_sel() && !smp_chop_sel()) { sc_stop(pad_ch[p]); sc_play(p - 8u, octave, (uint32_t)(vel * 126.0f) + 1u, pad_ch[p]); pad_sent[p] = pad_ch[p][0]; return; }   /* (3.10) the scale */
-    pad_sent[p] = (uint8_t)(pad_note(p) + 1u);
-    note_in(1, pad_sent[p] - 1u, (uint32_t)(vel * 126.0f) + 1u);
+    {   /* a kit: rows 3-4 its eight drums, rows 1-2 the same, soft (ghost notes) · notes: rows 1-2 an octave below rows 3-4 ·
+         * a chopped sample: slices 1-8 on rows 3-4, 9-16 on rows 1-2 */
+        uint32_t v = (uint32_t)(vel * 126.0f) + 1u;
+        if (drums_sel() && p < 8u) v = v * 2u / 5u + 1u;
+        if (!set.sc_pads && !drums_sel() && !smp_chop_sel()) { sc_stop(pad_ch[p]); sc_play(p & 7u, octave - (p < 8u), v, pad_ch[p]); pad_sent[p] = pad_ch[p][0]; return; }   /* (3.10) the scale */
+        pad_sent[p] = (uint8_t)(pad_note(p) + 1u);
+        note_in(1, pad_sent[p] - 1u, v);
+    }
 }
 
 /* (0.46, Sven 12.12.: "im Beat Grid sollten Encoder A und B navigieren") the drum grid (STEPS and BEAT on a DRUMS track): A walks
  * the steps, B the drums; DATA's push sets / clears there. SHIFT + B is the kit, the track: pads, the header, TRACKS */
 static int grid_nav(void) { return in_seq() && (seq_view == SV_STEPS || seq_view == SV_BEAT) && drum_grid() && !menu && !files_on && pat.trk[sel].len; }
-static void encoder(int id, float v)
+static void encoder_in(int id, float v)
 {
     int s = enc_steps(id, v);
     if (!s) return;
@@ -497,6 +526,7 @@ static void encoder(int id, float v)
         else { int c = coarse(s); if (c) pat_go((uint32_t)(((int)(pat_queue ? pat_queue - 1u : set.pat) + c + (int)NPAT) % (int)NPAT)); }   /* the pattern, everywhere (6.11.2026) */
     }
 }
+static void encoder(int id, float v) { ax_before(); encoder_in(id, v); ax_after(); }   /* (0.60) REC running: a turn in the mixer, the EQ, DRIVE, MASTER is recorded (o3_seq.h) */
 
 /* MIDI as 2.0: the global channel (GLOBAL) = track A, the next three = B-D; OMNI: every channel plays the chosen track.
  * Notes, program changes, CCs (2.0's map), bend, sustain, volume; clock (the tempo follows), start / continue / stop */
@@ -524,6 +554,10 @@ static void midi(uint32_t st, uint32_t d1, uint32_t d2)
     if (st == 0xFAu || st == 0xFBu) { ctl_arp_restart = 1; clk_n = 0; ctl_seq_restart = 1; ctl_seq_run = 1; return; }
     if (st == 0xFCu) { ctl_seq_run = 0; return; }
     if (st >= 0xF0u) return;
+    if (kind == 0x90u && d2) {                  /* (0.51) our own note back: not played, not recorded */
+        if (mo_echo_t[d1 & 127u] && o3_ms - mo_echo_t[d1 & 127u] <= MO_ECHO_MS) { mo_echo_on[st & 15u][d1 & 127u] = 1; return; }
+        mo_echo_on[st & 15u][d1 & 127u] = 0;
+    } else if ((kind == 0x80u || kind == 0x90u) && mo_echo_on[st & 15u][d1 & 127u]) { mo_echo_on[st & 15u][d1 & 127u] = 0; return; }
     midi_in_ms = o3_ms | 1u;                    /* (0.46) the header's dot: a note, a controller, a bend came in (not the clock) */
     if (kind == 0x90u && d2) midi_last_ch = (uint8_t)ch;
     if (kind == 0xB0u && d1 == 64u) {           /* (22.11.2026) the sustain pedal: on the track this channel's notes go to (as below) */
@@ -653,12 +687,17 @@ static int chip_touch(int x, int y)
     if (in_seq()) {                             /* SEQUENCER / TRACKS: the views (view_tabs) */
         static const uint8_t V[4] = {SV_TRACKS, SV_STEPS, SV_TRACK, SV_SLOTS};
         uint32_t i = (uint32_t)(x - CX0) / COLW;
-        if (i < 4u) { seq_view = V[i] == SV_STEPS && seq_view == SV_STEPS && drum_grid() ? SV_BEAT : V[i]; return 1; }   /* (0.44: STEPS tapped again on a DRUMS track: BEAT) */
+        if (i < 4u) {                           /* (0.49) the STEPS tab tapped again and again: STEPS, BEAT, HATS, STEPS … */
+            int hp = V[i] == SV_STEPS && seq_view == SV_BEAT && !beat_hatpg && drum_grid();
+            seq_view = V[i] == SV_STEPS && seq_view == SV_STEPS && drum_grid() ? SV_BEAT : hp ? SV_BEAT : V[i];
+            beat_hatpg = hp;
+            return 1;
+        }   /* (0.44: STEPS tapped again on a DRUMS track: BEAT) */
         return 0;
     }
     if (page == PG_MIXER) {
-        uint32_t i = (uint32_t)(x - CX0) / 51u;
-        if (i < NMROW) { mix_row = i; return 1; }
+        int i = mix_tab_at(x);
+        if (i >= 0) { mix_row = (uint32_t)i; return 1; }
         return 0;
     }
     const group_t *g = page_group(page);
@@ -865,7 +904,7 @@ static void save_banner(void)
     vg_text("SAVE HERE?", 240, 196, VG_MED, ACCENT, VG_CENTER);
     b[0] = 0; scat(b, TYPE_NAME[trk_type(sel)]); scat(b, " "); fmt_u(b + slen(b), prog_num(save_to)); scat(b, "  "); prog_name(save_to, n); scat(b, n);   /* (0.31: the kind's own numbers) */
     vg_text(b, 240, 218, VG_BIG, FG, VG_CENTER);
-    vg_text("DATA: slot · F5: save · ENTER: factory sound back", 240, 252, VG_MED, DIM, VG_CENTER);
+    vg_text("DATA: slot · SHIFT + F6: save · ENTER: factory sound", 240, 252, VG_MED, DIM, VG_CENTER);
 }
 static void trk_led(uint32_t t, int p)          /* (0.41, Sven: "nicht nur grün … sonst erkennt man die ja nicht") a track's pad keeps
                                                  * ITS colour: stopped dim (the chosen one a bit brighter), playing it pulses with the
@@ -888,11 +927,11 @@ static void trk_led(uint32_t t, int p)          /* (0.41, Sven: "nicht nur grün
     if (rec && t == sel && (ui_seq_beat & 1u)) c = RED;
     vibe_led_pad(p, c, b);
 }
-static void perf_leds(void)                     /* sound pages: row 1 start / stop (REC: red), row 2 the tracks, rows 3-4 notes */
+static void perf_leds(void)                     /* (0.50) sound pages: all 16 pads play the chosen track – a kit: its drums' colours
+                                                 * (rows 1-2, the soft ones, dimmer); else the track's colour */
 {
-    for (uint32_t t = 0; t < 8u; t++) trk_led(t, (int)t);   /* (0.41) rows 1-2: A-H fixed */
-    if (drums_sel()) for (int p = 8; p < 16; p++) { uint32_t d = PAD_DRUM[p - 8]; vibe_led_pad(p, DRUM_RGB[d], pad_sent[p] || ui_vlevel[card_lo(sel) + d] > 3000 ? 1.0f : 0.15f); }
-    else for (int p = 8; p < 16; p++) vibe_led_pad(p, TRK_RGB[sel], pad_sent[p] ? 1.0f : 0.12f);
+    if (drums_sel()) for (int p = 0; p < 16; p++) { uint32_t d = PAD_DRUM[p & 7]; vibe_led_pad(p, DRUM_RGB[d], pad_sent[p] || (p >= 8 && ui_vlevel[card_lo(sel) + d] > 3000) ? 1.0f : p < 8 ? 0.06f : 0.15f); }
+    else for (int p = 0; p < 16; p++) vibe_led_pad(p, TRK_RGB[sel], pad_sent[p] ? 1.0f : p < 8 ? 0.06f : 0.12f);
 }
 
 /* SDK 24 Link (7.11.2026): what the page and the encoders are now, for an FM-1 under VIBE FM Link – the same knobs the
@@ -915,12 +954,12 @@ static void link_say(void)
 }
 void vibe_on_draw(uint16_t *fb)
 {
-    static const char *const SOFT[6] = {"MIXER", "TRACKS", "LOAD", "SAVE", "STORE", "GLOBAL"};
-    static const char *const SOFT_SH[6] = {"MIXER", "TRACKS", "OCT -", "OCT +", "HOLD", "UNDO"};
+    static const char *const SOFT[6] = {"MIXER", "TRACKS", "LOAD", "SAVE", "UNDO", "GLOBAL"};
+    static const char *const SOFT_SH[6] = {"MIXER", "TRACKS", "OCT -", "OCT +", "REDO", "STORE"};
     knob_t k[4];
     store_poll();
     sm_update();                                /* (0.19) the samplers' slices, when their take or settings changed */
-    auto_poll();
+    auto_poll(); auto_mirror();
     seq_poll();
     if (ret_down && !ret_used && o3_ms - ret_t > 2000u) { ret_used = 1; seq_undo(); }   /* (3.8) RETURN held 2 s: one step back */
     au_poll();
@@ -962,7 +1001,7 @@ void vibe_on_draw(uint16_t *fb)
             knobs_row(k, grp->count > 1 || grp->key == 6 ? 74 : 50, page == PG_DRIVE || (page >= PG_CHORUS && page <= PG_REVERB) ? KEY_RGB[CK_FX] : TRK_RGB[sel]);
             if (page == PG_FENV || page == PG_AENV) env_graph(); else { sound_tags(); scope_view(); }
         }
-        if (smp_page() && !shift) softkeys(smp_soft(), 0u); else softkeys(shift ? SOFT_SH : SOFT, (global_lit() ? 32u : 0u) | (save_armed || f5_down ? 16u : 0u) | (page == PG_MIXER ? 1u : 0u)
+        if (smp_page() && !shift) softkeys(smp_soft(), 0u); else softkeys(shift ? SOFT_SH : SOFT, (global_lit() ? 32u : 0u) | (save_armed || f5_down ? 32u : 0u) | (page == PG_MIXER ? 1u : 0u)
                  | (in_seq() && seq_view == SV_TRACKS ? 2u : 0u));
         if (shift || k_lock) for (uint32_t d = 0; d < 6u; d++) { static char kl[6][8]; if (drums_sel()) { kl[d][0] = 0; scat(kl[d], drum_name(live_p[sel].v, d)); } else if (smp_chop_sel()) { kl[d][0] = 0; scat(kl[d], "SLICE "); fmt_u(kl[d] + 6, d + 1u); } else sc_name(kl[d], d); vibe_label(VB_K1 + (int)d, kl[d]); }   /* (3.10) */
         vf_begin(); focus_items(); vf_end(ACCENT);

@@ -122,7 +122,7 @@ static void trk_icon(uint32_t type, int x, int y, uint32_t c, uint32_t bg)
     }
 }
 static uint32_t trk_icon_of(uint32_t t) { uint32_t ty = trk_type(t); return ty == T_EP && live_p[t % NTRK].v[P_EP_CLAV] ? T_CV : ty; }   /* (a CLAV is an E-PIANO set to it) */
-static void track_letters(int x, int y)         /* A-H (0.11: 11 px apart, eight fit where six stood): the selected one bright and underlined, muted ones red */
+static void track_letters(int x, int y)         /* A-H (0.11: 11 px apart, eight fit where six stood): the selected one bright and underlined, muted ones red, playing ones under a green bar */
 {
     for (uint32_t t = 0; t < NTRK; t++) {
         char l[2] = {(char)('A' + t), 0};
@@ -137,6 +137,11 @@ static void track_letters(int x, int y)         /* A-H (0.11: 11 px apart, eight
         vg_text(l, x + (int)t * 11, y, VG_MED, c, VG_CENTER);
         if (mu) vg_rect(x + (int)t * 11 - 4, y + 9, 8, 2, RED);
         if (on) vg_rect(x + (int)t * 11 - 5, y + 20, 11, 3, TRK_RGB[t]);
+        if (ctl_seq_run) {                      /* (0.61, Sven 27.12.2026: "kenntlich machen, welche läuft") a green bar over the letter: the track
+                                                 * plays; blinking – it starts (yellow) or ends (green) on the bar */
+            uint32_t run = ctl_trk_on >> t & 1u, pend = trk_pending() >> t & 1u;
+            if (pend ? blink() : (int)run) vg_rect(x + (int)t * 11 - 4, y - 6, 8, 3, pend && !run ? 0xFFE14D : GREEN);
+        }
     }
 }
 static void out_meters(int x, int y, int h)     /* the output, left and right (after MASTER): two thin bars */

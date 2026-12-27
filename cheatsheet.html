@@ -12,7 +12,7 @@ body > table td:first-child{white-space:nowrap;width:1%}
 body > table .k{display:inline-block;min-width:46px;padding:2px 6px;border-radius:4px;background:#26282d;color:#e8e8ea;font:700 11px ui-monospace,Menlo,monospace;text-align:center}
 body > table .k.c{color:#111214}
 </style>
-<h2>BOOM FM <small>0.48 · mini DAW · 8 tracks A–H</small></h2>
+<h2>BOOM FM <small>0.54 · mini DAW · 8 tracks A–H</small></h2>
 <p class="dim">Eight tracks, each its own instrument · 64 patterns · beat creator · mixer, FX, audio tracks.<br>
 Press <b>PLAY</b>. The six colour keys have pages: <b>the same key again</b> = the next page. Encoders 1–4 = the four values on screen. <b>HOME</b> = what every control does right now.
 <a href="https://play.thefirmwarehub.com/firmware/boom.guide.html" target="_blank" rel="noopener">Full guide with pictures ↗</a></p>
@@ -23,18 +23,18 @@ Press <b>PLAY</b>. The six colour keys have pages: <b>the same key again</b> = t
   <tr><td><span class="k">B</span></td><td>the track's sound – 128 slots per kind</td></tr>
   <tr><td><span class="k">DATA</span></td><td>pattern 1–64 (playing: on the bar)</td></tr>
   <tr><td><span class="k">SHIFT</span> + K1–K6</td><td>play without a keyboard (a kit: its drums) · ↩ tap = lock it</td></tr>
-  <tr><td><span class="k">↩</span> held + 1</td><td>UNDO back / forward</td></tr>
-  <tr><td>Pads 1–8</td><td>start / stop A–H on the bar · REC lit: record · SHIFT + pad: choose · an empty track does not run: its first note (drawn or recorded) starts it on the next bar from step 1</td></tr>
-  <tr><td>Pads 9–16</td><td>play the chosen track · a kit: its 8 drums</td></tr>
+  <tr><td><span class="k">F5</span></td><td>UNDO · SHIFT + F5: REDO (↩ held + 1: many steps)</td></tr>
+  <tr><td>Pads in a track<br><small>SOUND ENV LFO ARP FX</small></td><td>all 16 play the chosen track · a kit: rows 3–4 its 8 drums, rows 1–2 the same, soft · notes: rows 1–2 an octave below · slices 1–16</td></tr>
+  <tr><td>Pads in SEQ / MIXER</td><td>rows 1–2: start / stop A–H on the bar (REC lit: record · SHIFT + pad: choose) · rows 3–4: mute A–H (SHIFT: solo) · STEPS: the 16 steps · an empty track does not run: its first note starts it on the next bar from step 1</td></tr>
 </table>
 
 <h3>SEQ: TRACKS → STEPS → TRACK → PATTERNS</h3>
 <table>
-  <tr><td><span class="k c" style="background:#FF2E97">STEPS</span><br>a kit</td><td>the drum grid · <b>A</b> the step · <b>B</b> the drum · <b>DATA push</b> sets / clears · pads = the 16 steps · knob 3 VELO, 4 ROLL · SHIFT + 1: the drum's level</td></tr>
-  <tr><td><span class="k c" style="background:#FF2E97">STEPS</span><br>notes</td><td>piano roll · knob 2 or a key = the row · a pad sets / clears · a key played writes at the cursor · ENTER: FOLD</td></tr>
-  <tr><td><span class="k c" style="background:#FF2E97">BEAT</span></td><td>on a kit, SEQ again from STEPS: <b>STYLE</b> (16, TRAP … BOSSA) · <b>VARI</b> · <b>MIX</b> (plain → ghost notes, fills, hat runs) · <b>BARS</b> 1–16 · writes ordinary steps (undo: SHIFT + F6)</td></tr>
-  <tr><td><span class="k c" style="background:#FF2E97">TRACK</span></td><td>LENGTH · DIV · SWING · TRANSP · LENGTH below 1 = TIME (no bars)</td></tr>
-  <tr><td><span class="k c" style="background:#FF2E97">PATTERNS</span></td><td>1 SLOT · 2 <b>MOVE</b> · 3 GO · 4 COPY · SHIFT + 4: <b>CLEAR</b> (twice; MOVE / CLEAR only stopped) · a pattern is named as you SAVE it</td></tr>
+  <tr><td><span class="k c" style="background:#FF2E97">STEPS</span><br>a kit</td><td>the drum grid · <b>A</b> the step · <b>B</b> the drum · <b>push A</b> sets · <b>push B</b> clears (DATA push: both) · pads = the 16 steps · knob 3 VELO, 4 ROLL · SHIFT + 1: the drum's level</td></tr>
+  <tr><td><span class="k c" style="background:#FF2E97">STEPS</span><br>notes</td><td>piano roll · knob 2 or a key = the row · a pad sets / clears · push A sets · push B clears · a key played writes at the cursor · ENTER: FOLD</td></tr>
+  <tr><td><span class="k c" style="background:#FF2E97">BEAT</span></td><td>on a kit, SEQ again from STEPS: <b>STYLE</b> (17, TRAP … BOSSA, HATS ONLY) · <b>VARI</b> · <b>MIX</b> (plain → ghost notes, fills, hat runs) · <b>BARS</b> 1–16 · SEQ once more (or tap the tab): <b>HATS</b> – <b>HATS</b> (AUTO or 17: 8THS … TRAP, DRILL … JAZZ RIDE, NONE) · <b>H-VARI</b> · <b>ROLLS</b> · <b>SWING</b> · <b>ENTER</b>: dice (on HATS: new hats) · writes ordinary steps (undo: SHIFT + F6)</td></tr>
+  <tr><td><span class="k c" style="background:#FF2E97">TRACK</span></td><td>LENGTH (holds on whole bars) · DIV · SWING · TRANSP · LENGTH below 1 = TIME (no bars)</td></tr>
+  <tr><td><span class="k c" style="background:#FF2E97">PATTERNS</span></td><td>1 SLOT · 2 <b>MOVE</b> · <b>ENTER</b>: go there · <b>push A</b>: copy this pattern there · <b>push B</b>: clear (twice; MOVE / CLEAR only stopped) – the open pattern goes blank: steps, audio, sounds, mixer, EQ, effects · <b>REC held</b>: the chosen track blank · <b>REC on + playing</b>: every knob turned is recorded (sound, mixer, EQ, FX, master) · a pattern is named as you SAVE it</td></tr>
 </table>
 
 <h3>Kinds of track <small class="dim">(SOUND ▸ TYPE, knob 1)</small></h3>
@@ -62,10 +62,11 @@ Press <b>PLAY</b>. The six colour keys have pages: <b>the same key again</b> = t
 
 <h3>F keys</h3>
 <table>
-  <tr><td><span class="k">F1</span> MIXER</td><td>again: LEVEL · FX · PAN · EQ · DELAY · REVERB · CHORUS · DRIVE · MASTER · pads 9–16: mute, SHIFT: solo</td></tr>
+  <tr><td><span class="k">F1</span> MIXER</td><td>again: LEVEL · FX · PAN · EQ · DLY · REVERB · CHORUS · DRIVE · MASTER · SPEC (spectrum of the sum) · pads 9–16: mute, SHIFT: solo</td></tr>
   <tr><td><span class="k">F2</span> TRACKS</td><td>4 at a time, A scrolls to E–H</td></tr>
   <tr><td><span class="k">F3</span> <span class="k">F4</span></td><td>LOAD · SAVE: PRESET · PATTERN · AUDIO · SONG · MIDI · DX BANK – in <i>VIBE FM/boom/</i> · SHIFT: OCT − / +</td></tr>
-  <tr><td><span class="k">F5</span> STORE</td><td>the sound into a slot (DATA, F5 again) · held + ENTER: dice a new one</td></tr>
+  <tr><td><span class="k">F5</span> UNDO</td><td>the pattern's last edit back · SHIFT + F5: REDO</td></tr>
+  <tr><td><span class="k">SHIFT</span> + F6 STORE</td><td>the sound into a slot (DATA, SHIFT + F6 again) · held + ENTER: dice a new one</td></tr>
   <tr><td><span class="k">F6</span> GLOBAL</td><td>tempo, click, MIDI, meter · OUTPUT · SCALE (KEY, SCALE, CHORD, TUNING)</td></tr>
 </table>
 <p class="dim">Everything saves itself; edits made while playing are kept at the next stop. The dot top right lights with incoming MIDI. In a DAW: channels 1–8 play A–H, own outputs per track, MIDI export.</p>

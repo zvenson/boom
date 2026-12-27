@@ -27,7 +27,8 @@ static struct { uint16_t step; uint32_t t; } rec_open[128];
 static uint32_t rec_on_t[NTRK][SEQ_STEPS];      /* a note's start written into the step in this recording (o3_ms + 1) */
 static void undo_save(void);
 static uint32_t ped_new;                        /* (22.11.) bit t: this take has not touched track t's pedal yet – its first change replaces the old */
-static void rec_begin(void) { rec = REC_ON; undo_save(); memset(rec_on_t, 0, sizeof rec_on_t); ped_new = (1u << NTRK) - 1u; }
+static uint32_t rec_tail[NTRK][SEQ_STEPS][4];   /* (0.53) bit n: note n, let go in this recording, ends in this step (its last tied step) */
+static void rec_begin(void) { rec = REC_ON; undo_save(); memset(rec_on_t, 0, sizeof rec_on_t); memset(rec_tail, 0, sizeof rec_tail); ped_new = (1u << NTRK) - 1u; }
 static pattern_t pats[NPAT];                    /* every pattern in memory */
 /* (3.8, Sven: "Zurück als UNDO, Enc 1 for steps") UNDO with NUNDO steps back and as many forward (REDO): undo_st holds
  * the pattern before each edit, redo_st what an UNDO took back. RETURN held + ENCODER 1: back / forward a step each
@@ -96,18 +97,85 @@ static void edited(void) { pat_edited = 1; pats_dirty |= 1ull << set.pat; store_
  * lane to the hand (ctl_auto_hold, let go 250 ms after the last turn – auto_poll) */
 static uint32_t auto_hold_t[NTRK][NLANE];
 static void say_trk(const char *what, uint32_t t);
-static void auto_rec(uint32_t p)
+/* (0.60) the value v of knob p (a sound's parameter, or NPARAM + a mixer's / the song's knob – obv_seq.h) onto the step
+ * playing. A sound's parameter lies on its own track; every other knob on the track it belongs to when that one runs,
+ * else on the chosen one, else on any running track with a lane free – and where it was recorded before, it stays. */
+static void auto_put(uint32_t own, uint32_t p, uint8_t v)
 {
-    uint32_t t = sel % NTRK, l, f = NLANE, len = pat.trk[t].len;
-    if (rec != REC_ON || !ctl_seq_run || !len || !(ctl_trk_on >> t & 1u) || is_a_only(p) || p >= NPARAM) return;
-    for (l = 0; l < NLANE; l++) { if (pat.lane[t][l].param == p) break; if (f == NLANE && pat.lane[t][l].param == AUTO_NONE) f = l; }
-    if (l == NLANE) {
-        if (f == NLANE) { say_trk(": 4 KNOBS RECORDED ALREADY", t); return; }
-        l = f; lane_clear(&pat.lane[t][l]); pat.lane[t][l].param = (uint8_t)p;
+    uint32_t free_t = NTRK, free_l = 0, t, l, any = p >= NPARAM || is_a_only(p), len;
+    if (rec != REC_ON || !ctl_seq_run || p >= NPARAM + NAX || v == AUTO_NONE) return;
+    for (uint32_t pass = 0; pass < 3u; pass++) {    /* where it is already; else a free lane: its own track, the chosen, any */
+        for (uint32_t n = 0; n < NTRK; n++) {
+            t = pass == 0u ? n : pass == 1u ? (n == 0u ? own % NTRK : n == 1u ? sel % NTRK : NTRK) : n;
+            if (t >= NTRK || (!any && t != own % NTRK)) continue;
+            for (l = 0; l < NLANE; l++) {
+                int runs = pat.trk[t].len && (ctl_trk_on >> t & 1u);
+                if (pass == 0u && pat.lane[t][l].param == p) { if (runs) goto put; return; }   /* (its track stands: nothing to write on) */
+                if (pass && runs && free_t == NTRK && pat.lane[t][l].param == AUTO_NONE) { free_t = t; free_l = l; }
+            }
+        }
+        if (pass && free_t < NTRK) break;
     }
-    pat.lane[t][l].v[ui_seq_pos[t] % len] = live_p[t].v[p];
+    if (free_t == NTRK) { static uint32_t told; if (o3_ms - told > 2000u) { told = o3_ms; say("NO LANE FREE: 8 KNOBS A TRACK"); } return; }
+    t = free_t; l = free_l; lane_clear(&pat.lane[t][l]); pat.lane[t][l].param = (uint8_t)p;
+put:
+    len = pat.trk[t].len;
+    pat.lane[t][l].v[ui_seq_pos[t] % len] = v;
     ctl_auto_hold[t] |= 1u << l; auto_hold_t[t][l] = o3_ms;
     edited();
+}
+static void auto_rec(uint32_t p) { if (p < NPARAM) auto_put(sel % NTRK, p, ed_patch(p)->v[p]); }
+/* (0.60) the mixer's and the song's knobs as the settings hold them (the display's values) – knob x as in obv_seq.h */
+static uint8_t *ax_set(uint32_t x)
+{
+    static uint8_t none;
+    if (x < AX_GLOB) {
+        uint32_t t = x / AX_STRIP;
+        switch (x % AX_STRIP) {
+        case 0: return &set.mix_lvl[t];
+        case 1: return (uint8_t *)&set.mix_pan[t];
+        case 2: return &set.mix_cho[t];
+        case 3: return &set.mix_dly[t];
+        case 4: return &set.mix_rev[t];
+        case 5: return &set.mix_drv[t];
+        case 6: return &set.eq_lo[t];
+        case 7: return &set.eq_mid[t];
+        case 8: return &set.eq_mf[t];
+        default: return &set.eq_hi[t];
+        }
+    }
+    switch (x - AX_GLOB) {
+    case 0: return &set.dv_amt;
+    case 1: return &set.dv_tone;
+    case 2: return &set.m_vol;
+    case 3: return &set.m_dj;
+    case 4: return &set.m_drive;
+    case 5: return &set.m_comp;
+    case 6: case 7: case 8: return &set.mfx[x - AX_GLOB - 6u];
+    default: return &none;
+    }
+}
+static uint8_t ax_get(uint32_t x) { uint8_t v = *ax_set(x); return x < AX_GLOB && x % AX_STRIP == 1u ? (uint8_t)((int8_t)v + 64) : v; }
+static uint8_t ax_was[NAX]; static int ax_armed;
+static void ax_before(void) { ax_armed = rec == REC_ON && ctl_seq_run; if (ax_armed) for (uint32_t x = 0; x < NAX; x++) ax_was[x] = ax_get(x); }   /* around a knob's turn (main.c): */
+static void ax_after(void)                      /* what the turn changed in the mixer / the song is recorded */
+{
+    if (!ax_armed) return;
+    ax_armed = 0;
+    for (uint32_t x = 0; x < NAX; x++) { uint8_t v = ax_get(x); if (v != ax_was[x]) auto_put(x < AX_GLOB ? x / AX_STRIP : sel % NTRK, NPARAM + x, v); }
+}
+static int auto_any(void) { for (uint32_t t = 0; t < NTRK; t++) for (uint32_t l = 0; l < NLANE; l++) if (pat.lane[t][l].param != AUTO_NONE) return 1; return 0; }
+static void auto_mirror(void)                   /* (main loop) what the lanes play shows on the knobs: the engine's values into the settings */
+{
+    if (!ctl_seq_run) return;
+    for (uint32_t t = 0; t < NTRK; t++) for (uint32_t l = 0; l < NLANE; l++) {
+        uint32_t p = pat.lane[t][l].param;
+        if (p == AUTO_NONE || (ctl_auto_hold[t] >> l & 1u)) continue;
+        if (p >= NPARAM && p < NPARAM + NAX) {
+            uint32_t x = p - NPARAM; uint8_t v = ax_ctl_get(x);
+            if (x < AX_GLOB && x % AX_STRIP == 1u) set.mix_pan[x / AX_STRIP] = (int8_t)((int32_t)v - 64); else *ax_set(x) = v;
+        } else if (is_a_only(p)) set.fx[p - P_CHO_RATE] = live_p[0].v[p];
+    }
 }
 static void auto_poll(void)                     /* (main loop) a lane let go: the player has it again */
 {
@@ -218,10 +286,21 @@ static void q_merge(step_t *o, const step_t *m)   /* a moved step onto one that 
     }
     if (m->vel > o->vel) o->vel = m->vel;
 }
+static int q_shares(const step_t *a, const step_t *b)   /* b holds one of a's notes */
+{
+    for (uint32_t k = 0; k < SEQ_CHORD && a->note[k]; k++) for (uint32_t j = 0; j < SEQ_CHORD && b->note[j]; j++) if (a->note[k] == b->note[j]) return 1;
+    return 0;
+}
+/* (0.56, Sven 26.12.2026: "gerade Spur aufgenommen, ist wieder kacke ... auch die Tonlänge ist nicht korrekt") QUANT moved
+ * a note's FIRST step only. A note two steps long, played a hair early, began in the step before: its first step went onto
+ * its second one – one step long now; and the note before it, cut live to make room, ended a step before the moved one
+ * began. The same eighths came out long or short by which side of the line the finger fell. Now the WHOLE note moves
+ * (each step it lasts), what it meets ends before it (a note's last piece) or is played with it (a chord), and a note that
+ * was played up to the moved one (legato) lasts up to where that one is now. */
 static void q_apply(uint32_t t)                 /* track t from its take as played, on its QUANT grid */
 {
-    static step_t mv[SEQ_STEPS]; static uint16_t to[SEQ_STEPS];
-    uint32_t len = pat.trk[t].len, rq = set.rec_qt[t] % NRQ, g8, s, n = 0;
+    static step_t mv[SEQ_STEPS]; static uint16_t to[SEQ_STEPS], from[SEQ_STEPS]; static uint8_t kk[SEQ_STEPS], head[SEQ_STEPS];
+    uint32_t len = pat.trk[t].len, rq = set.rec_qt[t] % NRQ, g8, s, n = 0, stop = 0;
     step_t *o = pat.st[t];
     if (!len || !q_ok[t]) return;
     memcpy(o, q_raw[t], sizeof q_raw[t]);
@@ -230,14 +309,41 @@ static void q_apply(uint32_t t)                 /* track t from its take as play
     if (!g8) g8 = 1;
     for (s = 0; s < len; s++) {
         const step_t *r = &q_raw[t][s];
-        uint32_t p, tq, ts;
+        uint32_t p, tq, ts, k;
         if (!r->note[0] || !r->nudge) continue;
         p = s * 256u + r->nudge * 2u; tq = (p + g8 / 2u) / g8 * g8; ts = (tq >> 8) % len;
         if (ts == s) { o[s].nudge = (uint8_t)((tq & 255u) >> 1); continue; }
-        mv[n] = *r; mv[n].nudge = (uint8_t)((tq & 255u) >> 1); to[n] = (uint16_t)ts; n++;
-        step_clear(&o[s]);
+        for (k = 0; k < len && n < SEQ_STEPS; k++) {   /* the note, each step it lasts */
+            const step_t *c = &q_raw[t][(s + k) % len];
+            if (k && (!c->note[0] || c->nudge || q_raw[t][(s + k - 1u) % len].gate != GATE_TIE || !q_shares(r, c))) break;
+            mv[n] = *c; if (!k) mv[n].nudge = (uint8_t)((tq & 255u) >> 1);
+            to[n] = (uint16_t)((ts + k) % len); from[n] = (uint16_t)s; kk[n] = (uint8_t)(k > 255u ? 255u : k); n++;
+            step_clear(&o[(s + k) % len]);
+        }
     }
-    for (s = 0; s < n; s++) q_merge(&o[to[s]], &mv[s]);
+    for (s = 0; s < len; s++) head[s] = o[s].note[0] && !(o[(s + len - 1u) % len].note[0] && o[(s + len - 1u) % len].gate == GATE_TIE && q_shares(&o[(s + len - 1u) % len], &o[s]));
+    for (s = 0; s < n; s++) {                   /* where the notes begin */
+        step_t *d = &o[to[s]], *pv = &o[(to[s] + len - 1u) % len];
+        if (kk[s]) continue;
+        if (d->note[0] && !head[to[s]] && d->gate != GATE_TIE) { if (pv->gate == GATE_TIE) pv->gate = 120; step_clear(d); }   /* (another note's last piece: it ends before this one) */
+        q_merge(d, &mv[s]); head[to[s]] = 1;
+    }
+    for (s = 0; s < n; s++) {                   /* and how long they last: up to the next note at most */
+        step_t *d = &o[to[s]], *pv = &o[(to[s] + len - 1u) % len];
+        if (!kk[s]) { stop = 0; continue; }
+        if (stop) continue;
+        if (d->note[0]) { stop = 1; if (pv->gate == GATE_TIE) pv->gate = 120; continue; }
+        *d = mv[s];
+    }
+    for (s = 0; s < n; s++) {                   /* moved later: the note played up to it lasts up to it */
+        uint32_t f = from[s], d = (to[s] + len - f) % len, k;
+        step_t *pv = &o[(f + len - 1u) % len];
+        if (kk[s] || !d || d > len / 2u || !pv->note[0] || pv->gate < 110 || pv->gate == GATE_TIE) continue;
+        for (k = 0; k < d && !o[(f + k) % len].note[0]; k++) ;
+        if (k < d) continue;
+        for (k = 0; k < d; k++) { step_t *c = &o[(f + k) % len]; *c = *pv; c->nudge = 0; c->ratch = 0; c->gate = k + 1u < d ? GATE_TIE : 120; }
+        pv->gate = GATE_TIE;
+    }
 }
 static void q_after_take(void)                  /* REC is over: what the take wrote, on the grid; the played timing kept */
 {
@@ -254,7 +360,74 @@ static void q_turn(uint32_t t, int sg)          /* QUANT turned (TRACKS, knob 4)
     q_apply(t); q_hash[t] = trk_hash(t); edited();
     m[0] = 0; scat(m, "QUANTIZE "); scat(m, set.rec_qt[t] % NRQ ? RQ_NAME[set.rec_qt[t] % NRQ] : "OFF – AS PLAYED"); say(m);
 }
+/* ---- (0.55, Sven 26.12.2026: "ich versuche in BOOM per MIDI-Keyboard aufzunehmen – es gibt immer Doppeltöne") THE FIRST TAKE
+ * SETS THE LENGTH. He played a chord line of several bars into a new track: a new track is one bar long, the loop came
+ * round under his hands and every bar's chords piled up in the same 16 steps. As ZP12's AUTO, Coralflower and SLOOP's
+ * free take do it: a take on an EMPTY notes track that still has its one bar runs on instead – up to SEQ_STEPS – and
+ * when it ends (REC, STOP, another track chosen) the track is as long as what was played, in whole bars: a bar begun
+ * counts once a quarter of it is over or a note lies in it. A kit, a sampler's slices, an arp take, TIME, a track with
+ * notes or with a length set by hand: as before – the loop goes round and the take is laid on top. */
+static uint32_t al_pend;                        /* (0.57) track + 1: its take's first note came just before the bar line – the take begins on the line */
+static uint32_t al_t = NTRK, al_last, al_round;  /* the track whose take sets its length (NTRK: none), where it was, has it gone all round */
+static uint32_t seq_bar(uint32_t t);
+static int drums_sel(void); static int smp_chop_sel(void);   /* (main.c) */
+static int al_may(uint32_t t)
+{
+    const seqtrk_t *k = &pat.trk[t % NTRK];
+    if (al_t < NTRK || rec_from_arp || au_is(t) || k->tm || drums_sel() || smp_chop_sel() || k->len != seq_bar(t)) return 0;
+    for (uint32_t n = 0; n < k->len; n++) if (seq_step(t, n)->note[0]) return 0;
+    return 1;
+}
+static void al_begin(uint32_t t)
+{
+    seqtrk_t *k = &pat.trk[t % NTRK];
+    for (uint32_t n = k->len; n < SEQ_STEPS; n++) { step_clear(seq_step(t, n)); pat.ped[t % NTRK][n][0] = pat.ped[t % NTRK][n][1] = PED_NONE; }   /* (what a longer track left behind there) */
+    k->len = (uint16_t)SEQ_STEPS;
+    al_t = t % NTRK; al_last = ui_seq_pos[al_t] % SEQ_STEPS; al_round = 0;
+}
+static void al_close(void)
+{
+    static char m[40];
+    uint32_t t = al_t, bar, pos, nb, last = 0, n;
+    seqtrk_t *k;
+    if (t >= NTRK) return;
+    al_t = NTRK; k = &pat.trk[t]; bar = seq_bar(t);
+    if (k->len != SEQ_STEPS || k->tm) return;   /* (its length was set by hand meanwhile: that stands) */
+    pos = ui_seq_pos[t] % SEQ_STEPS;
+    for (n = 0; n < SEQ_STEPS; n++) if (seq_step(t, n)->note[0]) last = n + 1u;
+    if (!last) { k->len = (uint16_t)bar; __atomic_fetch_or(&ctl_len_mod, 1u << t, __ATOMIC_ACQ_REL); edited(); return; }   /* (nothing played: the bar it had) */
+    if (al_round) nb = SEQ_STEPS / bar;
+    else {
+        nb = pos / bar; if (pos % bar >= (bar + 3u) / 4u) nb++;   /* a bar begun counts from its second quarter */
+        /* … or when a note lies in it. (0.57) Not the note one lands on: played on the "one" after the last bar and REC
+         * pressed right after, it made a whole empty bar – the loop's own first note is that "one". It goes. */
+        if (nb * bar < last && !(nb && last <= nb * bar + (bar + 3u) / 4u)) nb = (last + bar - 1u) / bar;
+    }
+    if (!nb) nb = 1;
+    if (nb * bar > SEQ_STEPS) nb = SEQ_STEPS / bar;
+    k->len = (uint16_t)(nb * bar);
+    for (n = k->len; n < SEQ_STEPS; n++) { step_clear(seq_step(t, n)); pat.ped[t][n][0] = pat.ped[t][n][1] = PED_NONE; }
+    __atomic_fetch_or(&ctl_len_mod, 1u << t, __ATOMIC_ACQ_REL);
+    edited();
+    m[0] = 0; scat(m, ": "); fmt_u(m + slen(m), nb); scat(m, nb == 1u ? " BAR" : " BARS"); say_trk(m, t);
+}
+static void al_poll(void)                       /* (main loop) the take over, or its track left: the length is set */
+{
+    uint32_t pos;
+    if (al_pend) {                              /* (0.57) the bar line is passed: the take runs on from here */
+        uint32_t t = al_pend - 1u;
+        if (rec != REC_ON || !ctl_seq_run || sel != t || pat.trk[t].len != seq_bar(t)) al_pend = 0;
+        else if (ui_seq_pos[t] % SEQ_STEPS < pat.trk[t].len / 2u) { al_pend = 0; if (al_t >= NTRK) al_begin(t); }
+    }
+    if (al_t >= NTRK) return;
+    pos = ui_seq_pos[al_t] % SEQ_STEPS;
+    if (pos + 8u < al_last) al_round = 1;       /* (it came round: the full length stays) */
+    al_last = pos;
+    if (rec != REC_ON || !ctl_seq_run || sel != al_t) al_close();
+}
 static void rec_note(uint32_t on, uint32_t note, uint32_t vel);
+static int note_slot(const step_t *s, uint32_t note);
+static void note_unset(step_t *s, uint32_t note);
 static void pre_flush(void)                     /* the take began: the notes played just before it, on its first step */
 {
     uint32_t t = sel % NTRK, sms = ui_seq_dur[t] ? ui_seq_dur[t] * 1000u / obv_fs : 125u, tol = (uint32_t)clampi((int32_t)sms + 40, 80, 220);
@@ -275,9 +448,15 @@ static void pre_flush(void)                     /* the take began: the notes pla
 }
 static void rec_note(uint32_t on, uint32_t note, uint32_t vel)
 {
-    uint32_t t = sel, len, s0, n, k, held, sms, nudge = 0, sounding;
+    uint32_t t = sel, len, s0, n, k, held, sms, nudge = 0, sounding, early = 0;
     note &= 127u; sounding = note;
-    if (!rec_track_ready(t, on)) return;        /* (14.11.2026, Sven: a track that is not running records too – it starts) */
+    if (!rec_track_ready(t, on)) {              /* (14.11.2026, Sven: a track that is not running records too – it starts) */
+        /* (0.53, Sven 18.12.2026: "Tasten, die ein klein bisschen zu früh gedrückt werden, sind NICHT dabei") since 0.48 an
+         * empty track does not run: REC on it waits for the bar – and what was played while it waited was thrown away here,
+         * before 0.31's tolerance (pre_keep) ever saw it. Kept now: a note just before the bar lands on its first step. */
+        if (rec == REC_ON && !rec_from_arp) pre_keep(on, note, vel);
+        return;
+    }
     len = pat.trk[t].len;
     if (!len) return;
     if (ctl_count || rec_wait) { if (rec == REC_ON && !rec_from_arp) pre_keep(on, note, vel); return; }   /* counting in, waiting for the bar: notes sound – (0.31) and wait for the take (pre_flush) */
@@ -287,9 +466,43 @@ static void rec_note(uint32_t on, uint32_t note, uint32_t vel)
     } else if (rec != REC_ON) return;
     else if (on) s0 = ctl_seq_restart || rec_at0 ? 0u : rec_where(t, &nudge);
     if (on) {
-        step_t *st = seq_step(t, s0);
+        step_t *st;
         uint32_t was;
+        /* (0.57) the first note a hair BEFORE the bar line – the bar already runs, e.g. with the drums: it sat on the old
+         * bar's last step, the take ran on from there, and QUANT put it on the next bar: a whole empty bar in front, the
+         * loop a bar too long. It is the coming bar's first note: on its first step, and the take begins on the line. */
+        if (al_pend == t + 1u && s0 + 2u >= len) { s0 = 0; nudge = 0; early = 1; }
+        else if (al_pend == t + 1u) { al_pend = 0; al_begin(t); len = pat.trk[t].len; }
+        else if (al_may(t)) {
+            if (!ctl_seq_restart && !rec_at0 && s0 + 2u >= len) { al_pend = t + 1u; s0 = 0; nudge = 0; early = 1; }
+            else { al_begin(t); len = pat.trk[t].len; }   /* (0.55) the first take sets the length */
+        }
+        st = seq_step(t, s0);
         if (rec_from_arp) take_step(t, s0, st);
+        /* (0.52 / 0.53, Sven 18.12.2026: "ich versuche Walking Bass aufzunehmen, das geht gar nicht") a step has ONE place in
+         * time and ONE length for all its notes. A note played into the step where the note before it – let go already – still
+         * ended lost its place (the step kept the older one's), sounded up to a sixteenth early on top of it, and tied it on.
+         * Now the older note's last piece goes from that step (rec_tail: the last step of a note let go in this take) – it
+         * ends a step sooner – and the new one has the step, where it was played. A chord (notes begun in this step in this
+         * take) and what a track held before stay; beside the latter a note in the step's second half goes onto the next. */
+        if (!rec_from_arp && !ctl_seq_restart && !rec_at0 && !early) {
+            uint32_t nn = (uint32_t)clampi((int32_t)note - pat.trk[t].transp, 1, 127);
+            for (uint32_t pass = 0; pass < 2u && st->note[0]; pass++) {
+                uint32_t *tl = rec_tail[t % NTRK][s0 % SEQ_STEPS], chord = rec_on_t[t % NTRK][s0 % SEQ_STEPS], cut = 0;
+                if (!chord && st->gate != GATE_TIE)
+                    for (int q = (int)SEQ_CHORD - 1; q >= 0; q--) {
+                        uint32_t o = st->note[q];
+                        if (o && o != nn && (tl[o >> 5] >> (o & 31u) & 1u)) { note_unset(st, o); cut = 1; }
+                    }
+                if (cut) {
+                    step_t *pv = seq_step(t, (s0 + len - 1u) % len);
+                    tl[0] = tl[1] = tl[2] = tl[3] = 0;
+                    if (!st->note[0] && pv->gate == GATE_TIE) pv->gate = 110;   /* (nothing goes on into this step any more) */
+                }
+                if (!st->note[0] || chord || pass || nudge < 64u || note_slot(st, nn) >= 0) break;
+                s0 = (s0 + 1u) % len; st = seq_step(t, s0); nudge = 0;   /* (and there once more: an older note's end goes) */
+            }
+        }
         was = st->note[0];
         note = (uint32_t)clampi((int32_t)note - pat.trk[t].transp, 1, 127);
         step_add(st, note, vel);
@@ -325,6 +538,7 @@ static void rec_note(uint32_t on, uint32_t note, uint32_t vel)
         step_t *st = seq_step(t, (s0 + k) % len);
         step_add(st, note, vel ? vel : seq_step(t, s0)->vel);
         st->gate = k + 1u < n ? GATE_TIE : 110;
+        if (k && k + 1u == n) rec_tail[t % NTRK][(s0 + k) % len % SEQ_STEPS][note >> 5] |= 1u << (note & 31u);   /* (0.53) */
     }
 }
 static int rec_keys(void) { return !live_p[sel % NTRK].v[P_ARP_MODE]; }   /* (feeding an arp: its notes are recorded) */
@@ -465,21 +679,30 @@ static void step_pad_down(uint32_t pad, uint32_t vel)   /* vel: how hard the pad
     }
     (void)i;
 }
-static void step_toggle(void)                    /* (0.32, Sven: "mit DATA drücken toggeln") the cursor's step, the chosen row
-                                                 * (the pitch / the drum): there -> away, not there -> set */
+static void step_put(int mode)                  /* the cursor's step, the chosen row (the pitch / the drum) – mode -1 (0.32, Sven: "mit
+                                                 * DATA drücken toggeln"): there -> away, not there -> set · (0.50, Sven: "push A oder B –
+                                                 * eines könnte setzen, eines löschen") 1: set (A pushed) · 0: clear (B pushed) */
 {
     uint32_t t = sel, len = pat.trk[t].len, n;
     step_t *st;
+    int there, set;
     if (!len) { say("TRACK OFF: TURN LENGTH"); return; }
     n = seq_cur[t] % len; st = seq_step(t, n);
+    if (!drum_grid()) roll_show(t);
+    there = (drum_grid() ? drum_slot(st, drum_row[t] % NDRUM) >= 0 : note_slot(st, roll_row[t]) >= 0) && !(st->ratch & STEP_OFF);
+    set = mode < 0 ? !there : mode;
+    if (!set && !there) { say("NOTHING THERE"); return; }
+    if (set && there) {                         /* (A again: heard, nothing changes) */
+        if (!ctl_seq_run) { if (drum_grid()) drum_hear(t, drum_row[t] % NDRUM, 100u); else { uint32_t m = (uint32_t)clampi((int32_t)roll_row[t] + pat.trk[t].transp, 1, 127); note_event_p(t, 1, m, 100u); note_event_p(t, 0, m, 0); } }
+        return;
+    }
     undo_save();
     if (drum_grid()) {
         uint32_t d = drum_row[t] % NDRUM;
-        if (drum_slot(st, d) >= 0 && !(st->ratch & STEP_OFF)) { drum_unset(st, d); say("STEP CLEARED"); }
+        if (!set) { drum_unset(st, d); say("STEP CLEARED"); }
         else { drum_set(st, d, 100u); if (!ctl_seq_run) drum_hear(t, d, 100u); say("STEP SET"); }
     } else {
-        roll_show(t);
-        if (note_slot(st, roll_row[t]) >= 0 && !(st->ratch & STEP_OFF)) { note_unset(st, roll_row[t]); say("NOTE CLEARED"); }
+        if (!set) { note_unset(st, roll_row[t]); say("NOTE CLEARED"); }
         else {
             uint32_t m = (uint32_t)clampi((int32_t)roll_row[t] + pat.trk[t].transp, 1, 127);
             if (st->ratch & STEP_OFF) step_clear(st);
@@ -490,6 +713,7 @@ static void step_toggle(void)                    /* (0.32, Sven: "mit DATA drüc
     }
     edited();
 }
+static void step_toggle(void) { step_put(-1); }
 static void step_cursor_turn(int32_t s)         /* (0.32) DATA in STEPS: the cursor, step by step – the page follows */
 {
     uint32_t t = sel, len = pat.trk[t].len;
@@ -840,6 +1064,21 @@ static void pat_move(int dir)                   /* the chosen slot changes place
     slot_sel = b; copy_arm = clear_arm = 0; store_t = o3_ms; set_touch();
     msg[0] = 0; scat(msg, "MOVED TO "); fmt_u(msg + slen(msg), b + 1u); say(msg);
 }
+/* (0.58, Sven 26.12.2026: "ein ganzes pattern zurück setzen? Alles auf 0 ... auch EQ und Mixer und so - zack blank") CLEAR on
+ * the pattern that is open: every track its factory sound, the mixer, the EQ, the sends, the effects, the drive and MASTER as
+ * on a first start. The tempo stays. Another slot is only emptied: as every empty slot, it takes what plays when one goes there. */
+static void pat_blank_live(void)
+{
+    for (uint32_t t = 0; t < NTRK; t++) { set.mix_lvl[t] = 100; set.mix_cho[t] = set.mix_dly[t] = set.mix_rev[t] = set.mix_drv[t] = 0; set.mix_pan[t] = 0; }
+    set.mix_mute = set.mix_solo = 0;
+    for (uint32_t i = 0; i < NFXP; i++) set.fx[i] = (uint8_t)PDEF[P_CHO_RATE + i].def;
+    set.fx[P_CHO_MIX - P_CHO_RATE] = 127; set.fx_ok = FX_OK; fx_norm(set.fx);
+    set.dv_type = DV_OVERDRIVE; set.dv_amt = 60; set.dv_tone = 90; set.dv_mix = 127;
+    set.m_vol = 100; set.m_dj = 64; set.m_drive = 0; set.m_comp = 0;
+    set.mfx[0] = 64; set.mfx[1] = set.mfx[2] = set.mfx[3] = 0; set.mfx_ok = MFX_OK;
+    eq_defaults();
+    for (uint32_t t = 0; t < NTRK; t++) trk_load(t, TPROG_DEF[t]);   /* (track A's takes the effects above: fx_keep) */
+}
 static void pat_clear(void)                     /* the chosen slot empty (asked twice) */
 {
     static char msg[24];
@@ -852,7 +1091,7 @@ static void pat_clear(void)                     /* the chosen slot empty (asked 
     }
     clear_arm = 0;
     pat_slot_empty(n);
-    if (n == set.pat) pat_take();               /* (the one open: empty at once, its sounds stay as they are) */
+    if (n == set.pat) { pat_blank_live(); pat_take(); mix_apply(); }   /* (the one open: empty at once – and blank, below) */
     msg[0] = 0; scat(msg, "PATTERN "); fmt_u(msg + slen(msg), n + 1u); scat(msg, " CLEARED"); say(msg);
 }
 static void seq_clear_cursor(void)              /* EDIT in STEPS: the cursor's step empty, the cursor on */
@@ -875,7 +1114,8 @@ static void undo_say(const char *what)
 }
 static int seq_undo1(void) { if (!undo_n) return 0; undo_push(redo_st, &redo_n, &pat); pat = undo_st[--undo_n]; edited(); undo_last = 0; return 1; }
 static int seq_redo1(void) { if (!redo_n) return 0; undo_push(undo_st, &undo_n, &pat); pat = redo_st[--redo_n]; edited(); undo_last = 0; return 1; }
-static void seq_undo(void) { if (seq_undo1()) undo_say("UNDO"); else say("NOTHING TO UNDO"); }   /* SHIFT + F6, RETURN held 2 s */
+static void seq_undo(void) { if (seq_undo1()) undo_say("UNDO"); else say("NOTHING TO UNDO"); }
+static void seq_redo(void) { if (seq_redo1()) undo_say("REDO"); else say("NOTHING TO REDO"); }   /* (0.50) F5: UNDO, SHIFT + F5: REDO */   /* SHIFT + F6, RETURN held 2 s */
 static void undo_turn(int32_t s)                /* RETURN held + ENCODER 1: left back, right forward, a step a detent */
 {
     int any = 0;
@@ -992,7 +1232,7 @@ static void tm_rec_start(uint32_t t)            /* the free take begins: the tra
     edited();
     __atomic_fetch_or(&ctl_tm_grow, 1u << (t % NTRK), __ATOMIC_ACQ_REL);
     __atomic_fetch_or(&ctl_tm_go, 1u << (t % NTRK), __ATOMIC_ACQ_REL);
-    rec = REC_ON; memset(rec_on_t, 0, sizeof rec_on_t);
+    rec = REC_ON; memset(rec_on_t, 0, sizeof rec_on_t); memset(rec_tail, 0, sizeof rec_tail);
     if (!ctl_seq_run) { ctl_count = 0; ctl_seq_restart = 1; ctl_seq_run = 1; if (set.midi_out || midi_trk_any()) vibe_transport_out(1); }
     say_trk(": RECORDING FREE · REC CLOSES", t);
 }
@@ -1013,14 +1253,30 @@ static void tm_rec_close(uint32_t t)            /* REC again (or STOP): the loop
 }
 static uint32_t tm_stop_t;                      /* (when a turn down arrived at TIME) */
 static void tm_close_all(void) { for (uint32_t t = 0; t < NTRK; t++) if (tm_growing(t)) tm_rec_close(t); }
+/* (0.60, Sven 27.12.2026: "okay aber nur bei der gewählten spur" – both: PATTERNS' CLEAR blanks the pattern, this the track)
+ * the chosen track's mixer strip and EQ as on a first start, the knobs recorded for them gone; snd: its factory sound too */
+static void trk_blank(uint32_t t, int snd)
+{
+    t %= NTRK;
+    set.mix_lvl[t] = 100; set.mix_cho[t] = set.mix_dly[t] = set.mix_rev[t] = set.mix_drv[t] = 0; set.mix_pan[t] = 0;
+    set.mix_mute &= (uint8_t)~(1u << t); set.mix_solo &= (uint8_t)~(1u << t);
+    set.eq_lo[t] = set.eq_mid[t] = set.eq_hi[t] = set.eq_mf[t] = 64; set.eq_cut[t] = 0;
+    for (uint32_t u = 0; u < NTRK; u++) for (uint32_t l = 0; l < NLANE; l++) {
+        uint32_t p = pat.lane[u][l].param;
+        if (p != AUTO_NONE && p >= NPARAM + t * AX_STRIP && p < NPARAM + (t + 1u) * AX_STRIP) lane_clear(&pat.lane[u][l]);
+    }
+    if (snd) trk_load(t, TPROG_DEF[t]);
+    mix_apply(); set_touch();
+}
 static void trk_clear(void)                     /* the chosen track emptied (REC held 1.2 s, or SHIFT + REC); one undo */
 {
-    if (au_is(sel)) { au_clear(sel); return; }
+    if (au_is(sel)) { au_clear(sel); trk_blank(sel, 0); edited(); return; }
     undo_save();
     for (uint32_t n = 0; n < pat.trk[sel].len; n++) step_clear(seq_step(sel, n));
     for (uint32_t l = 0; l < NLANE; l++) lane_clear(&pat.lane[sel % NTRK][l]);   /* (its recorded knobs too) */
     ped_clear_trk(&pat, sel);                   /* (22.11.: and its pedal) */
     pat.trk[sel % NTRK].pad[1] = 0;             /* (0.31: no arp take any more) */
+    trk_blank(sel, 1);                          /* (0.60) */
     if (pat.trk[sel % NTRK].tm) { pat.trk[sel % NTRK].ts = pat.trk[sel % NTRK].te = 0; __atomic_fetch_and(&ctl_tm_grow, ~(1u << (sel % NTRK)), __ATOMIC_ACQ_REL); }   /* (0.32 TIME: REC records a new loop) */
     edited();
     if (rec == REC_ON) { rec = ctl_seq_run ? REC_READY : REC_OFF; rec_wait = 0; }
@@ -1083,7 +1339,7 @@ static void seq_knobs(knob_t *k)
 {
     static const char *const L[NSV][4] = {{"CUTOFF", "LEVEL", "LENGTH", "QUANT"}, {"STEP", "NOTE", "GATE", "VELO"},
                                           {"STEP", "RATCHET", "CHANCE", "ON/OFF"}, {"LENGTH", "DIV", "SWING", "TRANSP"},
-                                          {"SLOT", "MOVE", "GO", "COPY"}, {"STYLE", "VARI", "MIX", "BARS"}};
+                                          {"SLOT", "MOVE", "", ""}, {"STYLE", "VARI", "MIX", "BARS"}};
     uint32_t t = sel, len = pat.trk[t].len, n;
     seqtrk_t *tk = &pat.trk[t];
     const step_t *st = seq_step(t, len ? seq_cur[t] % len : 0u);
@@ -1098,9 +1354,6 @@ static void seq_knobs(knob_t *k)
         if (seq_view == SV_SLOTS) {
             if (i == 0) { fmt_u(v, slot_sel + 1u); k[i].v = slot_sel / (float)(NPAT - 1); }
             else if (i == 1u) scat(v, ctl_seq_run ? "STOPPED" : "TURN");   /* (0.47) */
-            else if (i == 3u && seq_shift) { k[i].label = "CLEAR"; scat(v, ctl_seq_run ? "STOPPED" : clear_arm == slot_sel + 1u && o3_ms - clear_arm_t <= 3000u ? "AGAIN" : "TURN"); }
-            else if (i == 2u) scat(v, slot_sel == set.pat ? "HERE" : "TURN");
-            else scat(v, copy_arm == slot_sel + 1u && o3_ms - copy_arm_t <= 3000u ? "AGAIN" : "TURN");
             continue;
         }
         if (seq_view == SV_TRACKS) {                /* (CUTOFF on knob 1, LENGTH on 3: Sven's order) */
@@ -1178,9 +1431,7 @@ static void seq_turn(uint32_t knob, int32_t e)
     if (seq_view == SV_SLOTS) {
         if (knob == 0) slot_sel = (uint32_t)clampi((int32_t)slot_sel + (e > 1 || e < -1 ? sg * 8 : sg), 0, NPAT - 1);   /* (a fast turn: a page of 8) */
         else if (knob == 1u) pat_move(sg);      /* (0.47) */
-        else if (knob == 2u && e > 0) pat_go(slot_sel);
-        else if (knob == 3u && seq_shift) { if (e > 0) pat_clear(); }   /* (0.47) */
-        else if (knob == 3u && e > 0) pat_copy(slot_sel);
+        /* (0.50, Sven: "4. okay") no more actions by a turn: ENTER goes there, A pushed copies, B pushed clears (main.c) */
         return;
     }
     if (seq_view == SV_TRACKS && (knob == 0 || knob == 2u)) knob ^= 2u;   /* TRACKS: CUTOFF on knob 1, LENGTH on 3 */
@@ -1209,7 +1460,13 @@ static void seq_turn(uint32_t knob, int32_t e)
             int32_t bl = (int32_t)seq_bar(t);   /* (a fast turn: a bar of the track's meter) */
             if (!l && e > 0) l = bl;
             else if (e > 1 || e < -1) l = e > 0 ? (l / bl + 1) * bl : (l - 1) / bl * bl;
-            else l += e;
+            else {                              /* (0.50, Sven: "Length könnte bei 16, 32, 64 einrasten – so bissle") a whole
+                                                 * number of bars holds for a moment */
+                static uint32_t snap_t;
+                if (l > 0 && l % bl == 0 && o3_ms - snap_t < 350u) return;
+                l += e;
+                if (l > 0 && l % bl == 0) snap_t = o3_ms;
+            }
             if (tk->len && l < 1) {             /* (0.32, Sven: "TIME erscheint nicht" – a fast turn jumped past it to OFF) down
                                                  * from 1 or more always stops at TIME first */
                 tk->tm = 1; tk->ts = tk->te = 0; tk->len = 1; tm_stop_t = o3_ms;
@@ -1356,6 +1613,7 @@ static void seq_poll(void)
     }
     if (pre_n && !ctl_count && !rec_wait) pre_flush();   /* (0.31) */
     ped_rec_poll();                             /* (22.11.) */
+    al_poll();                                  /* (0.55) */
     run_poll();                                 /* (0.31) the pattern's tracks on / off */
     { static uint32_t was_on; if (was_on && rec != REC_ON) q_after_take(); was_on = rec == REC_ON; }   /* (0.31) the take over: QUANT */
     if (rec_down && !rec_armed_pads && o3_ms - rec_down_t > 1200u && !rec_hint) {   /* REC held: letting go clears the track (0.29) */
@@ -1364,7 +1622,8 @@ static void seq_poll(void)
     }
     if (!rec_down) rec_hint = 0;
     ctl_click = set.click % NCLICK == CLICK_ON || ((rec == REC_ON || ui_au_state) && set.click % NCLICK != CLICK_OFF);
-    if (!pat_queue && (store_force || o3_ms - store_t > 1500u)) {   /* the sounds now changed (a program, a knob): this pattern's set follows */
+    if (!pat_queue && (store_force || o3_ms - store_t > 1500u) && !(ctl_seq_run && auto_any())) {   /* the sounds now changed (a program, a knob): this pattern's set follows
+                                                 * (0.60: not while recorded knobs play – they would write the files all the time; at the stop) */
         const psnd_t *s = &psnd[set.pat];
         mixset_t now;
         int same = s->magic == PSN2_MAGIC;

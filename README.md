@@ -35,10 +35,16 @@ AU) and the browser run the same `.wasm`. Its controls, sequencer, mixer, effect
 - 64 patterns, 8 tracks, up to 256 steps a track, its own length, meter, swing and quantise; tracks start and stop on the bar.
 - **Icons** – each kind of sound has a small picture: in TRACKS before the sound's name and, for the chosen track, in the header of every page.
 - **BEAT** (a DRUMS track; SEQ once more from STEPS) – the beat creator: STYLE (16, from TRAP and DRILL over HOUSE, DNB and AFRO to JAZZ and BOSSA), VARI (16 takes), MIX (the plain groove … ghost notes, rolls, a fill) and BARS (1 to 16) write a groove into the track as ordinary drum notes, for whatever kit is on it.
-- **Drum grid** – a row for each drum, velocity and rolls per hit; encoder A picks the step, encoder B the drum, DATA's push
-  sets or clears it (also in BEAT). **Piano roll** – 12 pitch rows, FOLD shows only the notes in use.
+  SEQ once more (or the tab tapped again): HATS, the hats as a page of their own: HATS (AUTO – the style's – or one of 17: 8THS, 16THS, OFFBEAT, TECHNO,
+  SKIPPY, GALLOP, SHAKER, FUNK, TRAP, DRILL, POLY, BOSSA, RIDE, JAZZ RIDE, NONE …), H-VARI, ROLLS (hat runs, for any hats)
+  and SWING – a boom bap groove with trap hats, a house kick under a bossa shaker. ENTER rolls the dice (on HATS: only
+  the hats); the style HATS ONLY writes nothing but hats, for a second drums track.
+- **Drum grid** – a row for each drum, velocity and rolls per hit; encoder A picks the step, encoder B the drum; A pushed sets it,
+  B pushed clears it, DATA's push does both (also in BEAT). F5 is UNDO, SHIFT + F5 REDO. The beat creator's values are
+  saved with the pattern. **Piano roll** – 12 pitch rows, FOLD shows only the notes in use.
 - **PATTERNS**: SLOT, MOVE (the pattern changes places with its neighbour – steps, sounds, mixer, audio tracks and name go
-  along), GO, COPY; SHIFT + knob 4 CLEARs a slot. A pattern is called what it was saved or loaded as – the name stands in
+  along), ENTER goes there, encoder A pushed copies this pattern there, B pushed clears the slot (asked twice) – the pattern that is open goes blank altogether: every track its factory sound, mixer, EQ, sends, effects and MASTER as on a first start, the tempo stays. REC held / SHIFT + REC (the track cleared) does the same for the chosen track alone: steps, its factory sound, its mixer strip and EQ.
+- **Knobs recorded**: REC on while the sequencer plays – every turn is written onto the steps: the sound's knobs, and (0.60) the MIXER (LEVEL, PAN, the sends, EQ), the effects, DRIVE, MASTER and MASTER FX (not REPEAT, mute / solo, the tempo). Eight knobs a track. Clearing a track clears what was recorded on it. A pattern is called what it was saved or loaded as – the name stands in
   the header in place of P1.
 - **MIDI in**: a dot beside the level meters lights for a moment with every note, controller or bend that comes in.
 - **STEPS**: a strip shows the whole track above the bar being edited; DATA moves the cursor, a push sets or clears the step.
@@ -49,7 +55,7 @@ AU) and the browser run the same `.wasm`. Its controls, sequencer, mixer, effect
   events beside the notes, where it went down and up, never quantised; a take's first pedal replaces the track's old one;
   a MIDI track sends it on as CC 64. Clearing a track clears its pedal.
 - Mixer EQ per track (LOW / MID / HIGH). SAMPLER: TRIM cuts away what lies outside START–END, NORMALIZE, a recording threshold.
-- Mixer rows LEVEL · FX · PAN · DELAY · REVERB · CHORUS · DRIVE · MASTER. Delay ANALOG / DIGITAL / TAPE, reverb HALL / ROOM / PLATE,
+- Mixer rows LEVEL · FX · PAN · EQ · DLY · REVERB · CHORUS · DRIVE · MASTER · SPEC (the spectrum of the sum, MASTER's knobs). Delay ANALOG / DIGITAL / TAPE, reverb HALL / ROOM / PLATE,
   drive OVERDRIVE / DIST / FUZZ / CRUSH or a **tube amp** as an insert on any track.
 - Master FX on the sum: FILTER (low-pass / high-pass), CRUSH, DUB (a self-oscillating tape echo on one knob), REPEAT.
 - Play without a keyboard: SHIFT + K1–K6 play the scale (or its chords); the pads play notes and drums.
@@ -63,7 +69,7 @@ its steps, and F4 SAVE → MIDI exports a pattern as a MIDI file. Projects are v
 
 **Sounds:** every kind has **128 program slots** (encoder B steps through them and stops at 1 and 128): its factory sounds
 first – DRUMS 32, BASS 24, OBERVAVE 72, DX 48, WAVETABLE 24, STRINGS 20, E-PIANO 25 (with the CLAVs), CRATE 19, SAMPLER 8,
-MIDI 16 – then INIT slots ("WT INIT 25"). F5 stores the track's sound in any slot of its kind (DATA picks it); while "SAVE
+MIDI 16 – then INIT slots ("WT INIT 25"). SHIFT + F6 (STORE) stores the track's sound in any slot of its kind (DATA picks it); while "SAVE
 HERE?" shows, ENTER gives that slot its factory sound back. A **MIDI program change 0–127 selects slot 1–128 of the
 track's kind**. Older projects and stored sounds are carried over: each stored sound into its kind's bank at the place it had.
 

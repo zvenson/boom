@@ -18,7 +18,7 @@ static const uint8_t ROLL_N[6] = {1, 2, 3, 4, 6, 8};
 typedef struct { uint8_t note[SEQ_CHORD], vel, gate, ratch, chance, nudge, nv[SEQ_CHORD], nr[SEQ_CHORD]; } step_t;   /* note 0 = none; ratch 0..3 = 1..4 hits;
                                                                                          nudge 0..127: that much of the step later */
 #define STEP_OFF 0x80u                          /* in ratch: the step is switched off, its notes kept */
-typedef struct { uint16_t len; uint8_t div, swing; int8_t transp; uint8_t mute, pad[2]; uint8_t tm, tpad; uint16_t ts, te; } seqtrk_t;
+typedef struct { uint16_t len; uint8_t div, swing; int8_t transp; uint8_t mute, pad[2]; uint8_t tm, tpad; uint16_t ts, te; uint8_t beat[8]; } seqtrk_t;   /* (0.50) beat: the BEAT creator's eight values (bm_beat.h) – appended: an older file has none */
 /* (0.32, Sven: "Spur bei Length 0 geht in den Time Mode – ohne Takte") tm 1: TIME – the track's loop is not whole steps: it
  * runs from ts to te (in 1/128 of a step: step * 128 + how far into it), te 0 = no loop yet (REC records it freely, from
  * the moment REC is pressed until REC is pressed again). The notes still sit on the steps, with their nudge. */
@@ -26,7 +26,16 @@ typedef struct { uint16_t len; uint8_t div, swing; int8_t transp; uint8_t mute, 
 /* (OberVave 3) the knobs recorded: per track up to NLANE lanes, each one parameter of the track's sound with a value per
  * step (AUTO_NONE: that step leaves it as it is). REC running + a knob turned = the value written on the step playing;
  * the player sets it on its step. After the steps, behind auto_magic: a pattern saved before has none (cleared at load) */
-#define NLANE 4u
+#define NLANE 8u                                /* (0.60: 4 before – a file with fewer is read, bm_save.h) */
+/* (0.60, Sven 27.12.2026: "warum nimmt boom regler bewegungen nicht auf ... soll alles aufnehmen") a lane's param past the
+ * sound's parameters: the MIXER's and the song's knobs. NPARAM + track * 10 + k: that track's LEVEL PAN CHORUS DELAY REVERB
+ * DRIVE (sends) and its EQ LOW MID FREQ HIGH; NPARAM + 80 + g: DRIVE's AMOUNT and TONE, MASTER's VOLUME FILTER DRIVE COMP,
+ * MASTER FX's FILTER CRUSH DUB. Such a lane may lie on any track (it runs with that track's steps); the effects' own
+ * parameters (chorus, delay, reverb – in track A's sound) are recorded as what they are, on any track too. PAN is kept + 64. */
+#define AX_STRIP 10u
+#define AX_GLOB (NTRK * AX_STRIP)
+#define NAX (AX_GLOB + 9u)
+_Static_assert(NPARAM + NAX < 255u, "the recorded knobs' numbers no longer fit a byte");
 #define AUTO_NONE 0xFFu
 #define AUTO_MAGIC 0x4F545541u                  /* "AUTO" */
 typedef struct { uint8_t param, pad[3]; uint8_t v[SEQ_STEPS]; } lane_t;
@@ -110,6 +119,7 @@ static void pat_init(pattern_t *p)
         p->trk[t].mute = 0;
         p->trk[t].pad[0] = p->trk[t].pad[1] = 0;
         p->trk[t].tm = p->trk[t].tpad = 0; p->trk[t].ts = p->trk[t].te = 0;
+        memset(p->trk[t].beat, 0, sizeof p->trk[t].beat);
     }
 }
 static void pat_factory(uint32_t n, pattern_t *p)   /* a pattern never saved: empty, four bars of sixteenths */
@@ -134,6 +144,7 @@ static volatile uint32_t ctl_rec_mute;
 /* (0.32) TIME, the free take: ctl_tm_grow bit t = track t records its loop now (no wrap until REC closes it);
  * ctl_tm_go bit t = start it from its top in the next block (not on the bar) */
 static volatile uint32_t ctl_tm_grow, ctl_tm_go;
+static volatile uint32_t ctl_len_mod;          /* (0.55) bit t: the track was just made shorter by whole bars (a take's length, o3_seq.h al_close) – it goes on at its place in the bar, not from step 1 */
 
 static void seq_release_t(uint32_t t)
 {
@@ -344,13 +355,66 @@ static void mx_swap_in(void)                    /* (ISR, inside the pattern swap
 
 /* the recorded knobs of track t on step i: into its sound (a lane being recorded right now is left to the hand) */
 static volatile uint32_t ctl_auto_hold[NTRK];   /* main loop: bit l = lane l of track t is being turned */
+static void ax_ctl_put(uint32_t x, uint8_t v)   /* (0.60) knob x of the mixer / the song (NPARAM taken off): into the engine */
+{
+    if (x < AX_GLOB) {
+        uint32_t t = x / AX_STRIP, k = x % AX_STRIP;
+        if (v > 127u && k != 1u) v = 127;
+        switch (k) {
+        case 0: ctl_mix_lvl[t] = v; break;
+        case 1: ctl_mix_pan[t] = (int8_t)((int32_t)(v > 128u ? 128u : v) - 64); break;
+        case 2: ctl_mix_cho[t] = v; break;
+        case 3: ctl_mix_dly[t] = v; break;
+        case 4: ctl_mix_rev[t] = v; break;
+        case 5: ctl_mix_drv[t] = v; break;
+        default: ctl_eq[t][k - 6u] = v; break;
+        }
+        return;
+    }
+    switch (x - AX_GLOB) {
+    case 0: ctl_dv_amt = v; break;
+    case 1: ctl_dv_tone = v; break;
+    case 2: ctl_m_vol = v; break;
+    case 3: ctl_m_dj = v; break;
+    case 4: ctl_m_drive = v; break;
+    case 5: ctl_m_comp = v; break;
+    case 6: case 7: case 8: ctl_mfx[x - AX_GLOB - 6u] = v; break;
+    default: break;
+    }
+}
+static uint8_t ax_ctl_get(uint32_t x)
+{
+    if (x < AX_GLOB) {
+        uint32_t t = x / AX_STRIP, k = x % AX_STRIP;
+        switch (k) {
+        case 0: return ctl_mix_lvl[t];
+        case 1: return (uint8_t)(ctl_mix_pan[t] + 64);
+        case 2: return ctl_mix_cho[t];
+        case 3: return ctl_mix_dly[t];
+        case 4: return ctl_mix_rev[t];
+        case 5: return ctl_mix_drv[t];
+        default: return ctl_eq[t][k - 6u];
+        }
+    }
+    switch (x - AX_GLOB) {
+    case 0: return ctl_dv_amt;
+    case 1: return ctl_dv_tone;
+    case 2: return ctl_m_vol;
+    case 3: return ctl_m_dj;
+    case 4: return ctl_m_drive;
+    case 5: return ctl_m_comp;
+    default: return ctl_mfx[(x - AX_GLOB - 6u) % 3u];
+    }
+}
 static void seq_auto(uint32_t t, uint32_t i)
 {
     uint32_t l;
     for (l = 0; l < NLANE; l++) {
         const lane_t *a = &pat.lane[t][l];
         uint8_t v = a->v[i % SEQ_STEPS];
-        if (a->param == AUTO_NONE || v == AUTO_NONE || (ctl_auto_hold[t] >> l & 1u) || a->param >= NPARAM) continue;
+        if (a->param == AUTO_NONE || v == AUTO_NONE || (ctl_auto_hold[t] >> l & 1u)) continue;
+        if (a->param >= NPARAM) { if (a->param < NPARAM + NAX) ax_ctl_put(a->param - NPARAM, v); continue; }   /* (0.60) */
+        if (a->param >= P_CHO_RATE && a->param <= P_REV_MIX) { if (v <= PDEF[a->param].max) live_p[0].v[a->param] = v; continue; }   /* (the effects: track A's) */
         live_p[t].v[a->param] = v;
     }
 }
@@ -460,7 +524,8 @@ static void seq_tick(void)
             if (tmw) {                          /* (0.32 TIME) from ts on, round at te */
                 wrap = r->step == 0xFFFFFFFFu || early || r->step + 1u >= (k->te + TM_FINE - 1u) / TM_FINE;
                 r->step = wrap ? k->ts / TM_FINE : r->step + 1u;
-            } else r->step = r->step + 1u >= len ? 0u : r->step + 1u;
+            } else if (r->step != 0xFFFFFFFFu && r->step + 1u > len && (__atomic_fetch_and(&ctl_len_mod, ~(1u << t), __ATOMIC_ACQ_REL) >> t & 1u)) r->step = (r->step + 1u) % len;   /* (0.55) */
+            else r->step = r->step + 1u >= len ? 0u : r->step + 1u;
             sw = tmw ? 0u : base * (uint32_t)(clampi(k->swing, 50, 75) - 50) / 50u;
             r->dur = r->step & 1u ? base - sw : base + sw;   /* swing: the first of each pair longer */
             if (r->dur < CTL) r->dur = CTL;

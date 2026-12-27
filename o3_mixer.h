@@ -4,12 +4,56 @@
  * rows 2-3 mute (SHIFT: solo), row 4 the track. Each track shows its level, what it plays now (a meter after fader,
  * mute and solo) and MUTE / SOLO. */
 static uint32_t mix_row;
-#define NMROW 9u
-static const char *const MIX_ROW[NMROW] = {"LEVEL", "FX", "PAN", "EQ", "DELAY", "REVERB", "CHORUS", "DRIVE", "MASTER"};   /* (0.7, Sven: DELAY right after PAN) */   /* (BOOM: FX second – the sum's punch-in effects) */   /* (0.31: EQ after PAN) */
+#define NMROW 10u
+static const char *const MIX_ROW[NMROW] = {"LEVEL", "FX", "PAN", "EQ", "DLY", "REVERB", "CHORUS", "DRIVE", "MASTER", "SPEC"};   /* (0.54, Sven: DLY short, the spectrum after MASTER) */   /* (0.7, Sven: DELAY right after PAN) */   /* (BOOM: FX second – the sum's punch-in effects) */   /* (0.31: EQ after PAN) */
 #define MR_FX 1u
 #define MR_PAN 2u
 #define MR_EQ 3u                                /* (0.31) the CHOSEN track's EQ on the four knobs (as MASTER's): LOW MID FREQ HIGH, SHIFT + 1: LOW CUT */
 #define MR_MASTER 8u
+#define MR_SPEC 9u                              /* (0.54) the sum's spectrum, after MASTER; the knobs stay MASTER's */
+#define MR_MAST (mix_row == MR_MASTER || mix_row == MR_SPEC)
+static const uint8_t MIX_TABW[NMROW] = {46, 30, 36, 30, 36, 53, 54, 46, 54, 42};   /* the tabs' widths (+ 3 between): 454 of 460 */
+static int mix_tab_at(int x)                    /* the tab at a place on the screen, -1: none */
+{
+    int tx = CX0;
+    for (int i = 0; i < (int)NMROW; i++) { if (x >= tx && x < tx + MIX_TABW[i] + 3) return i; tx += MIX_TABW[i] + 3; }
+    return -1;
+}
+/* the spectrum (as the PLAYER's): the sum after MASTER in a ring, a 2048-point FFT in the draw, 30 bands 30 Hz .. 16 kHz */
+#define SP_N 2048
+#define SP_NB 30
+static float sp_ring[2u * SP_N]; static uint32_t sp_w;
+static float sp_win[SP_N], sp_c[SP_N / 2], sp_s[SP_N / 2], sp_re[SP_N], sp_im[SP_N], sp_lo[SP_NB + 1], sp_lvl[SP_NB], sp_pk[SP_NB];
+static uint16_t sp_rev[SP_N]; static uint8_t sp_hold[SP_NB], sp_ready;
+static void sp_take(const float *l, const float *r, uint32_t n) { for (uint32_t j = 0; j < n; j++) sp_ring[sp_w++ & (2u * SP_N - 1u)] = (l[j] + r[j]) * 0.5f; }
+static void sp_measure(void)
+{
+    if (!sp_ready) {
+        for (int i = 0; i < SP_N; i++) { int r = 0; sp_win[i] = 0.5f - 0.5f * vd_sin((float)i / SP_N + 0.25f); for (int b = 0; b < 11; b++) r |= ((i >> b) & 1) << (10 - b); sp_rev[i] = (uint16_t)r; }
+        for (int i = 0; i < SP_N / 2; i++) { sp_c[i] = vd_sin((float)i / SP_N + 0.25f); sp_s[i] = -vd_sin((float)i / SP_N); }
+        for (int k = 0; k <= SP_NB; k++) sp_lo[k] = 30.0f * vd_pow(16000.0f / 30.0f, (float)k / SP_NB);
+        sp_ready = 1;
+    }
+    { uint32_t w = sp_w; for (int i = 0; i < SP_N; i++) { int j = sp_rev[i]; sp_re[j] = sp_ring[(w - SP_N + (uint32_t)i) & (2u * SP_N - 1u)] * sp_win[i]; sp_im[j] = 0.0f; } }
+    for (int len = 2; len <= SP_N; len <<= 1) {
+        int half = len >> 1, step = SP_N / len;
+        for (int i = 0; i < SP_N; i += len) for (int k = 0; k < half; k++) {
+            float wr = sp_c[k * step], wi = sp_s[k * step], xr = sp_re[i + k + half], xi = sp_im[i + k + half];
+            float tr = xr * wr - xi * wi, ti = xr * wi + xi * wr;
+            sp_re[i + k + half] = sp_re[i + k] - tr; sp_im[i + k + half] = sp_im[i + k] - ti; sp_re[i + k] += tr; sp_im[i + k] += ti;
+        }
+    }
+    { float hz = (float)obv_fs / SP_N;
+      for (int k = 0; k < SP_NB; k++) {
+        int a = (int)(sp_lo[k] / hz + 0.5f), b = (int)(sp_lo[k + 1] / hz + 0.5f); float pw = 0.0f, db, v;
+        if (a < 1) a = 1; if (b <= a) b = a + 1; if (b > SP_N / 2) b = SP_N / 2;
+        for (int i = a; i < b; i++) pw += sp_re[i] * sp_re[i] + sp_im[i] * sp_im[i];
+        db = 3.0103f * vd_log2(pw / (1.5f * (SP_N / 4.0f) * (SP_N / 4.0f)) + 1e-12f);   /* 0 dB = a full-scale sine */
+        v = (db + 60.0f) / 60.0f; if (v < 0.0f) v = 0.0f; if (v > 1.0f) v = 1.0f;
+        sp_lvl[k] = v > sp_lvl[k] ? v : sp_lvl[k] * 0.86f;
+        if (v >= sp_pk[k]) { sp_pk[k] = v; sp_hold[k] = 20; } else if (sp_hold[k]) sp_hold[k]--; else sp_pk[k] = sp_pk[k] > 0.02f ? sp_pk[k] - 0.02f : 0.0f;
+      } }
+}
 static uint8_t meter[NTRK];
 static uint32_t meter_t;
 
@@ -29,7 +73,7 @@ static void mixer_knobs(knob_t *k)
     for (uint32_t t = 0; t < 4u; t++) {
         k[t].value[0] = 0; k[t].bip = 0;
         uint32_t tr = col_trk(t);
-        k[t].label = mix_row == MR_MASTER ? MM[t] : mix_row == MR_FX ? MF[t] : tr < NTRK ? ML[tr] : 0;
+        k[t].label = MR_MAST ? MM[t] : mix_row == MR_FX ? MF[t] : tr < NTRK ? ML[tr] : 0;
         if (mix_row == MR_EQ) {                 /* (0.31) the chosen track's EQ */
             static const char *const EL[4] = {"LOW", "MID", "FREQ", "HIGH"};
             uint32_t q = sel % NTRK, v = t == 0u ? set.eq_lo[q] : t == 1u ? set.eq_mid[q] : t == 2u ? set.eq_mf[q] : set.eq_hi[q];
@@ -39,7 +83,7 @@ static void mixer_knobs(knob_t *k)
             eq_db(k[t].value, v); k[t].v = (float)v / 128.0f; k[t].bip = 1;
             continue;
         }
-        if (mix_row != MR_MASTER && mix_row != MR_FX && tr >= NTRK) continue;
+        if (!MR_MAST && mix_row != MR_FX && tr >= NTRK) continue;
         if (mix_row == MR_FX) {
             if (t == 0u) { int32_t d = (int32_t)set.mfx[0] - 64;
                 if (d > -2 && d < 2) scat(k[t].value, "OFF"); else { scat(k[t].value, d < 0 ? "LP " : "HP "); fmt_u(k[t].value + 3, (uint32_t)(d < 0 ? -d : d)); }
@@ -49,7 +93,7 @@ static void mixer_knobs(knob_t *k)
                 if (!v) scat(k[t].value, "OFF"); else { scat(k[t].value, DN[v < 32u ? 0 : v < 64u ? 1 : v < 96u ? 2 : 3]); if (v >= 108u) scat(k[t].value, "!"); }
                 k[t].v = v / 127.0f; }
             else { if (!set.mfx[t]) scat(k[t].value, "OFF"); else { fmt_u(k[t].value, ((uint32_t)set.mfx[t] * 100u + 63u) / 127u); scat(k[t].value, "%"); } k[t].v = set.mfx[t] / 127.0f; }
-        } else if (mix_row == MR_MASTER) {
+        } else if (MR_MAST) {
             if (t == 0u) { fmt_u(k[t].value, set.m_vol); k[t].v = set.m_vol / 127.0f; }
             else if (t == 1u) { int32_t d = (int32_t)set.m_dj - 64;
                 if (d > -2 && d < 2) scat(k[t].value, "OFF"); else { scat(k[t].value, d < 0 ? "LP " : "HP "); fmt_u(k[t].value + 3, (uint32_t)(d < 0 ? -d : d)); }
@@ -77,7 +121,7 @@ static void mixer_turn(int k, int e)
         else { uint8_t *v = k == 0 ? &set.eq_lo[q] : k == 1 ? &set.eq_mid[q] : k == 2 ? &set.eq_mf[q] : &set.eq_hi[q]; *v = (uint8_t)clampi((int32_t)*v + e, 0, 127); }
         mix_apply(); set_touch(); return;
     }
-    if (mix_row == MR_MASTER) {
+    if (MR_MAST) {
         if (k == 0) set.m_vol = (uint8_t)clampi((int32_t)set.m_vol + e, 0, 127);
         else if (k == 1) set.m_dj = (uint8_t)clampi((int32_t)set.m_dj + e, 0, 128);
         else if (k == 2) set.m_drive = (uint8_t)clampi((int32_t)set.m_drive + e * 2, 0, 127);
@@ -149,16 +193,38 @@ static void eq_view(const knob_t *k)            /* (0.31) the chosen track's EQ:
         vg_text("ENC A: TRACK · SHIFT + 1: LOW CUT", X + W - 6, Y + H - 16, VG_SMALL, MUTED, VG_RIGHT);
     }
 }
+static void spec_view(const knob_t *k)          /* (0.54) the sum after MASTER: its spectrum; MASTER's four knobs on top */
+{
+    const int X = CX0, Y = 100, W = CW, H = 160, bw = W / SP_NB;
+    sp_measure();
+    for (int i = 0; i < 4; i++) {
+        int x = CX0 + i * COLW;
+        vg_text(k[i].label, x + 4, 74, VG_SMALL, DIM, VG_LEFT);
+        vg_text(k[i].value, x + COLW - 10, 72, VG_MED, FG, VG_RIGHT);
+    }
+    vg_rect(X, Y, W, H, CELL);
+    for (int j = 1; j < 5; j++) vg_rect(X, Y + j * H / 5, W, 1, CELL2);   /* a line every 12 dB */
+    for (int kb = 0; kb < SP_NB; kb++) {
+        int x = X + 3 + kb * bw, h = (int)(sp_lvl[kb] * (float)(H - 4)), ph = (int)(sp_pk[kb] * (float)(H - 4));
+        for (int y = 0; y < h; y += 4) vg_rect(x, Y + H - 4 - y, bw - 3, 3, y >= (H - 4) * 54 / 60 ? RED : y >= (H - 4) * 42 / 60 ? 0xFFE14D : GREEN);
+        if (ph > 2) vg_rect(x, Y + H - 2 - ph, bw - 3, 2, FG);
+    }
+    { static const float G[5] = {50.0f, 100.0f, 500.0f, 1000.0f, 5000.0f}; static const char *const GN[5] = {"50", "100", "500", "1k", "5k"};
+      for (int i = 0; i < 5; i++) { int gx = X + 3 + (int)(vd_log2(G[i] / 30.0f) / vd_log2(16000.0f / 30.0f) * (float)(SP_NB * bw)); vg_text(GN[i], gx, Y + H + 3, VG_SMALL, MUTED, VG_CENTER); }
+      vg_text("Hz", X + W - 4, Y + H + 3, VG_SMALL, MUTED, VG_RIGHT); }
+}
 static void mixer_view(void)
 {
-    knob_t k[4];
+    knob_t k[4]; int tabx = CX0;
     mixer_knobs(k);
     for (int i = 0; i < (int)NMROW; i++) {      /* the rows, the open one bright */
-        int x = CX0 + i * 51, on = (uint32_t)i == mix_row;   /* (0.31: nine rows) */
-        vg_round(x, 41, 48, 24, 4, on ? (i == (int)MR_MASTER ? 0xFF3D6E : i == (int)MR_FX ? 0x00E5FF : i == (int)MR_EQ ? 0x2BFFB4 : ACCENT) : CELL);
-        vg_text(MIX_ROW[i], x + 24, 46, VG_BOLD, on ? 0x000000 : DIM, VG_CENTER);
+        int on = (uint32_t)i == mix_row, w = MIX_TABW[i];   /* (0.54: ten rows, each tab as wide as its name) */
+        vg_round(tabx, 41, w, 24, 4, on ? (i >= (int)MR_MASTER ? 0xFF3D6E : i == (int)MR_FX ? 0x00E5FF : i == (int)MR_EQ ? 0x2BFFB4 : ACCENT) : CELL);
+        vg_text(MIX_ROW[i], tabx + w / 2, 46, VG_BOLD, on ? 0x000000 : DIM, VG_CENTER);
+        tabx += w + 3;
     }
     if (mix_row == MR_EQ) { eq_view(k); return; }
+    if (mix_row == MR_SPEC) { spec_view(k); return; }
     for (uint32_t col = 0; col < 4u; col++) {
         uint32_t t = col_trk(col);
         int fxrow = mix_row == MR_FX, mrow = mix_row == MR_MASTER, x = CX0 + (int)col * COLW, cx = x + COLW / 2 - 2;
